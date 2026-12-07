@@ -1,2 +1,2 @@
 # sealedpost
-End-to-end encrypted messaging over HTTP with certificate-based authentication, a simple PKI, and RSA and AES implemented from scratch in Python.
+SealedPost is an end-to-end encrypted messaging app that lets two instances communicate securely over HTTP. A trusted Certificate Authority issues and renews X.509 certificates that bind each instance's identity to its public key. Before sending anything, an instance retrieves and verifies the recipient's certificate, then establishes a shared key using RSA. Messages are encrypted with AES-128 and protected against tampering. The core cryptography is written from scratch in Python for educational purposes and is not intended for production use.
