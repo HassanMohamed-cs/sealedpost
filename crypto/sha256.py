@@ -6,10 +6,11 @@ RCON = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 
     ,   0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
     ,   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
     ,   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
+
 def rotr(x, n):
     return ((x >> n) | (x << (32 - n))) & 0xffffffff
 
-def sha256(data):
+def sha256(data: bytes) -> bytes:
     """Compute the SHA-256 hash of the input data.
 
     Args:
@@ -59,6 +60,36 @@ def sha256(data):
         hn[6] = (hn[6] + g) & 0xffffffff
         hn[7] = (hn[7] + h) & 0xffffffff
     return b"".join(val.to_bytes(4,"big") for val in hn)
+
+def hmac(key: bytes, message: bytes) -> bytes:
+    if len(key) > 64:
+        key = sha256(key)
+    key = key.ljust(64, b'\x00')
+    opad = bytes((x^0x5c) for x in key)
+    ipad = bytes((x^0x36) for x in key)
+    return sha256(opad + sha256(ipad + message))
+
+def hkdf(ikm: bytes, length: int = 32, info: bytes = b"", salt: bytes = b"") -> bytes:
+    """Derive a key using HKDF with SHA-256.
+
+    Args:
+        ikm (bytes): Input keying material.
+        length (int): Length of the derived key in bytes. Default is 32.
+        info (bytes): Optional context and application specific information. Default is empty.
+        salt (bytes): Optional salt value. Default is empty.
+
+    Returns:
+        bytes: The derived key of specified length.
+    """
+    if not salt:
+        salt = b'\x00' * 32
+    prk = hmac(salt, ikm)
+    okm = b""
+    previous_block = b""
+    for i in range(1, -(-length // 32) + 1):
+        previous_block = hmac(prk, previous_block + info + bytes([i]))
+        okm += previous_block
+    return okm[:length]
 
 if __name__ == "__main__":
     val = input("Enter your string: ")
