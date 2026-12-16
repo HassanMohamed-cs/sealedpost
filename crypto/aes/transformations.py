@@ -1,6 +1,6 @@
 from crypto.aes.constants import (S_BOX, INV_S_BOX, BLOCK_SIZE, MIX_COLUMNS_MATRIX, INV_MIX_COLUMNS_MATRIX)
 
-from crypto.aes.state import validate_state
+from crypto.aes.stateMatrix import validate_state
 
 def get_byte_index(row, column):
     if not (0 <= row < 4 and 0 <= column < 4):
@@ -132,5 +132,16 @@ def inv_mix_columns(state):
                 value ^= product
 
             result[get_byte_index(row, column)] = value
+
+    return bytes(result)
+
+def add_round_key(state, round_key):
+    validate_state(state)
+    validate_state(round_key)
+
+    result = bytearray(BLOCK_SIZE)
+
+    for i in range(BLOCK_SIZE):
+        result[i] = state[i] ^ round_key[i]
 
     return bytes(result)
