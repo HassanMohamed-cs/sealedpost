@@ -1,0 +1,4 @@
+# Keep launcher line endings correct no matter which OS commits them
+*.bat     text eol=crlf
+*.command text eol=lf
+*.sh      text eol=lf

@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SealedPost Admin</title>
+<style>
+  :root {
+    --accent: #1E5EFF; --accent-hover: #1A51DB; --accent-soft: #EEF3FF;
+    --text: #1B1D22; --muted: #8B9099; --border: #ECEEF2; --bg: #F4F5F8;
+    --green: #1FA971; --green-soft: #E7F7EF; --red: #E5484D; --red-soft: #FDECEC;
+    --amber: #B7791F; --amber-soft: #FFF6E5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+  button { font: inherit; cursor: pointer; }
+  input { font: inherit; color: inherit; }
+  .hidden { display: none !important; }
+
+  /* ---------- login ---------- */
+  #login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .card { background: #fff; border: 1px solid var(--border); border-radius: 20px; }
+  .login-card { width: 400px; max-width: 100%; padding: 34px 36px 30px; text-align: center;
+                box-shadow: 0 8px 40px rgba(20, 30, 60, .08); }
+  .logo { width: 56px; height: 56px; border-radius: 16px; background: var(--accent);
+          display: grid; place-items: center; margin: 0 auto; }
+  .brand { color: var(--accent); font-weight: 700; font-size: 15px; margin-top: 8px; letter-spacing: .5px; }
+  .login-card h1 { font-size: 24px; margin: 14px 0 2px; }
+  .subtitle { color: var(--muted); margin: 0 0 18px; }
+  .field { text-align: left; margin-top: 12px; }
+  .field label { display: block; color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+  .input { width: 100%; background: #F6F7F9; border: 1px solid var(--border); border-radius: 10px;
+           padding: 10px 12px; outline: none; }
+  .input:focus { border-color: var(--accent); background: #fff; }
+  .btn-primary { width: 100%; margin-top: 22px; background: var(--accent); color: #fff; border: 0;
+                 border-radius: 10px; padding: 11px; font-size: 14px; font-weight: 600; }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:disabled { background: #AFC3FF; cursor: default; }
+  .error { color: var(--red); font-size: 13px; min-height: 18px; margin-top: 10px; }
+
+  /* ---------- layout ---------- */
+  header { background: #fff; border-bottom: 1px solid var(--border); padding: 14px 32px;
+           display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 5; }
+  header .logo { width: 38px; height: 38px; border-radius: 11px; margin: 0; }
+  header h2 { margin: 0; font-size: 19px; }
+  header h2 span { color: var(--accent); }
+  .spacer { flex: 1; }
+  .me { color: var(--muted); font-size: 13px; }
+  .me b { color: var(--text); }
+  .btn { background: #F3F4F7; border: 0; border-radius: 10px; padding: 8px 14px; font-weight: 600; }
+  .btn:hover { background: #E7E9EE; }
+  main { max-width: 1240px; margin: 0 auto; padding: 26px 32px 60px; }
+
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-bottom: 22px; }
+  .stat { padding: 18px 20px; border-radius: 16px; }
+  .stat .label { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+  .stat .value { font-size: 30px; font-weight: 700; margin-top: 4px; }
+  .stat .hint { color: var(--muted); font-size: 12px; }
+  .stat.green .value { color: var(--green); }
+  .stat.blue .value { color: var(--accent); }
+
+  .panel { border-radius: 16px; margin-bottom: 22px; }
+  .panel-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .panel-head h3 { margin: 0; font-size: 16px; }
+  .panel-head p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+  .search { width: 240px; background: #F3F4F7; border: 0; border-radius: 10px; padding: 8px 12px; outline: none; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--muted); font-size: 11.5px; font-weight: 600; text-transform: uppercase;
+       letter-spacing: .4px; padding: 10px 20px; background: #FAFBFC; border-bottom: 1px solid var(--border); }
+  td { padding: 11px 20px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover { background: #FAFBFD; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .empty { text-align: center; color: var(--muted); padding: 28px; }
+
+  .user { display: flex; align-items: center; gap: 12px; }
+  .avatar { width: 38px; height: 38px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 13px;
+            display: grid; place-items: center; position: relative; flex: none; }
+  .avatar.online::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px;
+                          border-radius: 50%; background: var(--green); border: 2px solid #fff; }
+  .name { font-weight: 600; }
+  .pill { display: inline-block; white-space: nowrap; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+  .pill.admin { background: var(--accent-soft); color: var(--accent); }
+  .pill.user { background: #F1F2F5; color: #5E636D; }
+  .pill.online { background: var(--green-soft); color: var(--green); }
+  .pill.offline { background: #F1F2F5; color: var(--muted); }
+  .pill.disabled { background: var(--red-soft); color: var(--red); }
+  .pill.you { background: var(--amber-soft); color: var(--amber); margin-left: 6px; }
+  .algo { background: var(--accent-soft); color: var(--accent); }
+  .pill.active { background: var(--green-soft); color: var(--green); }
+  .pill.revoked { background: var(--red-soft); color: var(--red); }
+  .pill.replaced, .pill.missing { background: #F1F2F5; color: var(--muted); }
+  .pill.error { background: var(--red-soft); color: var(--red); }
+  .enc { display: flex; align-items: center; gap: 18px; padding: 20px 22px; border-radius: 16px; margin-bottom: 22px;
+         border: 2px solid transparent; }
+  .enc.on { border-color: var(--green); }
+  .enc .icon { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; flex: none;
+               background: #F1F2F5; color: var(--muted); }
+  .enc.on .icon { background: var(--green-soft); color: var(--green); }
+  .enc h3 { margin: 0; font-size: 18px; }
+  .enc p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+  .enc .why { color: var(--amber); }
+  .enc-btn { border: 0; border-radius: 12px; padding: 12px 22px; font-weight: 700; font-size: 14.5px; color: #fff;
+             background: var(--green); white-space: nowrap; }
+  .enc-btn.off { background: var(--red); }
+  .enc-btn:disabled { background: #C9CDD4; cursor: not-allowed; }
+  .ca-info { padding: 12px 20px; border-bottom: 1px solid var(--border); color: #50555E; font-size: 13px; }
+  .ca-info b { color: var(--text); }
+  .btn-revoke { border: 1px solid var(--border); background: #fff; color: var(--red); border-radius: 8px;
+                padding: 5px 12px; font-size: 12.5px; font-weight: 600; }
+  .btn-revoke:hover { background: var(--red-soft); border-color: transparent; }
+
+  .payload { font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 12px; background: #F6F7F9;
+             border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; display: inline-block;
+             max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .arrow { color: var(--muted); margin: 0 6px; }
+
+  /* ---------- actions menu ---------- */
+  .actions { position: relative; text-align: right; }
+  .dots { width: 34px; height: 34px; border-radius: 50%; border: 0; background: transparent; font-size: 18px;
+          line-height: 1; color: #50555E; }
+  .dots:hover, .dots.open { background: #EEF0F4; }
+  .menu { position: absolute; right: 20px; top: 44px; z-index: 10; background: #fff; border: 1px solid var(--border);
+          border-radius: 12px; padding: 6px; min-width: 190px; box-shadow: 0 10px 30px rgba(20, 30, 60, .12); text-align: left; }
+  .menu button { display: block; width: 100%; border: 0; background: none; text-align: left; padding: 8px 12px;
+                 border-radius: 8px; color: var(--text); }
+  .menu button:hover { background: var(--accent-soft); color: var(--accent); }
+  .menu button.danger { color: var(--red); }
+  .menu button.danger:hover { background: var(--red-soft); color: var(--red); }
+  .menu hr { border: 0; border-top: 1px solid var(--border); margin: 5px 4px; }
+
+  /* ---------- modal + toast ---------- */
+  .overlay { position: fixed; inset: 0; background: rgba(20, 24, 34, .35); display: grid; place-items: center; z-index: 20; }
+  .modal { width: 420px; max-width: calc(100% - 32px); padding: 24px; border-radius: 18px; }
+  .modal h3 { margin: 0 0 6px; font-size: 18px; }
+  .modal p { margin: 0; color: #50555E; }
+  .modal .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+  .modal .confirm { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 9px 16px; font-weight: 600; }
+  .modal .confirm.danger { background: var(--red); }
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: #fff;
+           padding: 10px 18px; border-radius: 10px; z-index: 30; font-size: 13.5px; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+  .toast.error { background: var(--red); }
+
+  @media (max-width: 900px) { .stats { grid-template-columns: repeat(2, 1fr); } .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+
+<!-- ================= login ================= -->
+<section id="login">
+  <form class="card login-card" id="login-form">
+    <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2" fill="#fff"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+    <div class="brand">SealedPost</div>
+    <h1>Admin panel</h1>
+    <p class="subtitle">Log in with an admin account</p>
+    <div class="field"><label for="u">USERNAME</label><input class="input" id="u" autocomplete="username" required></div>
+    <div class="field"><label for="p">PASSWORD</label><input class="input" id="p" type="password" autocomplete="current-password" required></div>
+    <div class="error" id="login-error"></div>
+    <button class="btn-primary" id="login-btn" type="submit">Log in</button>
+  </form>
+</section>
+
+<!-- ================= dashboard ================= -->
+<section id="app" class="hidden">
+  <header>
+    <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2" fill="#fff"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+    <h2><span>SealedPost</span> Admin</h2>
+    <div class="spacer"></div>
+    <div class="me">Signed in as <b id="me-name"></b></div>
+    <button class="btn" id="logout">Log out</button>
+  </header>
+
+  <main>
+    <div class="card enc" id="enc">
+      <div class="icon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path id="enc-shackle" d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div style="flex:1">
+        <h3 id="enc-title">End-to-end encryption</h3>
+        <p id="enc-text"></p>
+      </div>
+      <button class="enc-btn" id="enc-btn"></button>
+    </div>
+
+    <div class="stats">
+      <div class="card stat blue"><div class="label">Users</div><div class="value" id="s-users">–</div><div class="hint">registered accounts</div></div>
+      <div class="card stat green"><div class="label">Online now</div><div class="value" id="s-online">–</div><div class="hint">connected to the server</div></div>
+      <div class="card stat"><div class="label">Messages</div><div class="value" id="s-messages">–</div><div class="hint" id="s-today"></div></div>
+      <div class="card stat"><div class="label">Disabled</div><div class="value" id="s-disabled">–</div><div class="hint">accounts that can't log in</div></div>
+      <div class="card stat"><div class="label">Certificates</div><div class="value" id="s-certs">–</div><div class="hint" id="s-ca">active, issued by the CA</div></div>
+    </div>
+
+    <div class="card panel">
+      <div class="panel-head">
+        <div><h3>Users</h3><p>Manage accounts. Changes take effect immediately, even for users who are online.</p></div>
+        <div class="spacer"></div>
+        <input class="search" id="search" placeholder="Search users…">
+      </div>
+      <table>
+        <thead><tr>
+          <th>User</th><th>Role</th><th>Status</th><th class="hide-sm">Joined</th>
+          <th>Messages</th><th class="hide-sm">Last active</th><th></th>
+        </tr></thead>
+        <tbody id="users"></tbody>
+      </table>
+    </div>
+
+    <div class="card panel">
+      <div class="panel-head">
+        <div><h3>Certificate Authority</h3>
+          <p>The CA signs each user's RSA public key. Apps check these certificates before a key exchange. Revoking one logs the user out; their app makes a new key pair at the next log-in.</p></div>
+        <div class="spacer"></div>
+        <span id="ca-status"></span>
+      </div>
+      <div class="ca-info" id="ca-info"></div>
+      <table>
+        <thead><tr><th>Serial</th><th>User</th><th>Status</th><th class="hide-sm">Issued</th><th>Expires</th><th class="hide-sm">Public key</th><th></th></tr></thead>
+        <tbody id="certs"></tbody>
+      </table>
+    </div>
+
+    <div class="card panel">
+      <div class="panel-head">
+        <div><h3>What the server sees</h3>
+          <p>The latest messages exactly as stored on the server. With encryption on, the payload is ciphertext, so not even the admin can read it.</p></div>
+      </div>
+      <table>
+        <thead><tr><th>Time</th><th>From → To</th><th>Scheme</th><th>Payload (as stored)</th></tr></thead>
+        <tbody id="messages"></tbody>
+      </table>
+    </div>
+  </main>
+</section>
+
+<script>
+"use strict";
+const TOKEN_KEY = "sealedpost-admin-token";
+const COLORS = ["#F26B1D", "#1E5EFF", "#14A38B", "#9B5DE5", "#E5484D", "#F2A516", "#2D9CDB", "#D6457A", "#3FA34D", "#5B6CFF"];
+const $ = (id) => document.getElementById(id);
+let me = null, users = [], openMenu = null, modalOpen = false, timer = null;
+
+// Build DOM safely: user-supplied text is always set as textContent, never as HTML.
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+
+// ---------------------------------------------------------------- API
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + (sessionStorage.getItem(TOKEN_KEY) || "") },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* empty body */ }
+  if (res.status === 401) { showLogin("Your session ended. Please log in again."); throw new Error("Not logged in"); }
+  if (!res.ok) {
+    let detail = data && data.detail;
+    if (Array.isArray(detail)) detail = detail.map((d) => d.msg).join("; ");
+    throw new Error(detail || "HTTP " + res.status);
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------- login / logout
+function showLogin(message = "") {
+  clearInterval(timer);
+  sessionStorage.removeItem(TOKEN_KEY);
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  $("login-error").textContent = message;
+  $("p").value = "";
+  ($("u").value ? $("p") : $("u")).focus();
+}
+
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("login-btn").disabled = true;
+  $("login-error").textContent = "";
+  try {
+    const res = await fetch("/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: $("u").value.trim(), password: $("p").value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Login failed");
+    sessionStorage.setItem(TOKEN_KEY, data.token);
+    try {
+      await start();
+    } catch (err) {
+      await fetch("/logout", { method: "POST", headers: { Authorization: "Bearer " + data.token } });
+      sessionStorage.removeItem(TOKEN_KEY);
+      throw new Error(err.message === "Admins only" ? "This account is not an admin." : err.message);
+    }
+  } catch (err) {
+    $("login-error").textContent = err.message;
+  } finally {
+    $("login-btn").disabled = false;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  try { await api("POST", "/logout"); } catch { /* already gone */ }
+  showLogin();
+});
+
+async function start() {
+  me = await api("GET", "/admin/api/me");
+  $("me-name").textContent = me.display_name;
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  await refresh();
+  clearInterval(timer);
+  timer = setInterval(() => { if (!openMenu && !modalOpen) refresh().catch(() => {}); }, 5000);
+}
+
+// ---------------------------------------------------------------- data
+async function refresh() {
+  const [stats, userList, messages, ca, certs, enc] = await Promise.all([
+    api("GET", "/admin/api/stats"), api("GET", "/admin/api/users"), api("GET", "/admin/api/messages?limit=50"),
+    api("GET", "/admin/api/ca"), api("GET", "/admin/api/certificates"), api("GET", "/admin/api/encryption"),
+  ]);
+  renderEncryption(enc);
+  $("s-users").textContent = stats.users;
+  $("s-online").textContent = stats.online;
+  $("s-messages").textContent = stats.messages;
+  $("s-today").textContent = stats.messages_today + " today";
+  $("s-disabled").textContent = stats.disabled;
+  $("s-certs").textContent = stats.certificates;
+  users = userList;
+  renderUsers();
+  renderMessages(messages);
+  renderCA(ca, certs);
+}
+
+// ---------------------------------------------------------------- helpers
+function initials(name) {
+  const parts = name.replace(/[_.]/g, " ").split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
+}
+function color(key) {
+  let n = 0;
+  for (const ch of key) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+  return COLORS[n % COLORS.length];
+}
+function fmtDate(iso) {
+  if (!iso) return "–";
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+function fmtTime(iso) {
+  const d = new Date(iso);
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+               : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function ago(iso) {
+  if (!iso) return "Never";
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return "Just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  return Math.floor(s / 86400) + " d ago";
+}
+function displayName(username) {
+  const u = users.find((x) => x.username === username);
+  return u ? u.display_name : username;
+}
+function toast(text, error = false) {
+  const t = h("div", { class: "toast" + (error ? " error" : "") }, text);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 3200);
+}
+
+// ---------------------------------------------------------------- render
+function renderUsers() {
+  const q = $("search").value.trim().toLowerCase();
+  const rows = users.filter((u) => !q || u.username.includes(q) || u.display_name.toLowerCase().includes(q));
+  const body = $("users");
+  body.replaceChildren();
+  if (!rows.length) { body.append(h("tr", {}, h("td", { colspan: 7, class: "empty" }, q ? "No users match your search" : "No users yet"))); return; }
+  for (const u of rows) {
+    const self = me && u.username === me.username;
+    const status = u.disabled ? h("span", { class: "pill disabled" }, "Disabled")
+                 : u.online ? h("span", { class: "pill online" }, "Online")
+                 : h("span", { class: "pill offline" }, "Offline");
+    const lastActive = [u.last_message, u.last_login].filter(Boolean).sort().pop();
+    body.append(h("tr", {},
+      h("td", {}, h("div", { class: "user" },
+        h("div", { class: "avatar" + (u.online ? " online" : ""), style: "background:" + color(u.username) }, initials(u.display_name)),
+        h("div", {}, h("div", { class: "name" }, u.display_name, self && h("span", { class: "pill you" }, "You")),
+                     h("div", { class: "muted" }, "@" + u.username)))),
+      h("td", {}, h("span", { class: "pill " + (u.is_admin ? "admin" : "user") }, u.is_admin ? "Admin" : "User")),
+      h("td", {}, status),
+      h("td", { class: "hide-sm muted" }, fmtDate(u.created_at)),
+      h("td", {}, h("div", {}, u.sent + " sent"), h("div", { class: "muted" }, u.received + " received")),
+      h("td", { class: "hide-sm muted" }, ago(lastActive)),
+      h("td", { class: "actions" }, actionsButton(u, self)),
+    ));
+  }
+}
+
+function renderMessages(messages) {
+  const body = $("messages");
+  body.replaceChildren();
+  if (!messages.length) { body.append(h("tr", {}, h("td", { colspan: 4, class: "empty" }, "No messages yet"))); return; }
+  for (const m of messages) {
+    body.append(h("tr", {},
+      h("td", { class: "muted" }, fmtTime(m.created_at)),
+      h("td", {}, h("b", {}, displayName(m.sender)), h("span", { class: "arrow" }, "→"), h("b", {}, displayName(m.recipient))),
+      h("td", {}, h("span", { class: "pill algo" }, m.algorithm)),
+      h("td", {}, h("span", { class: "payload", title: m.payload }, m.payload || "(empty)")),
+    ));
+  }
+}
+
+let encState = null;
+function renderEncryption(enc) {
+  encState = enc;
+  $("enc").classList.toggle("on", enc.enabled);
+  $("enc-shackle").setAttribute("d", enc.enabled ? "M8 11V8a4 4 0 0 1 8 0v3" : "M8 11V7a4 4 0 0 1 7.5-2");
+  $("enc-title").textContent = "End-to-end encryption is " + (enc.enabled ? "ON" : "OFF");
+  const text = $("enc-text");
+  if (enc.enabled) {
+    text.replaceChildren("Every message is encrypted with SealedPost (AES + Diffie-Hellman + RSA, CA certificates). " +
+                         "Unencrypted messages are refused.");
+  } else if (enc.can_enable) {
+    text.replaceChildren("Messages are sent as plaintext and are readable in Wireshark. Turn encryption on to protect them.");
+  } else {
+    text.replaceChildren("Messages are sent as plaintext. ", h("span", { class: "why" }, "Can't turn on yet: " + enc.reason));
+  }
+  const btn = $("enc-btn");
+  btn.textContent = enc.enabled ? "Turn encryption off" : "Turn encryption on";
+  btn.classList.toggle("off", enc.enabled);
+  btn.disabled = !enc.enabled && !enc.can_enable;
+  btn.title = btn.disabled ? enc.reason : "";
+}
+
+$("enc-btn").addEventListener("click", () => {
+  if (!encState) return;
+  const on = !encState.enabled;
+  const text = on
+    ? "All users switch to encrypted messages right away. Each chat sets up its keys with the first message."
+    : "All users switch to plaintext right away: new messages will be readable by the server and in Wireshark.";
+  modal(on ? "Turn encryption on?" : "Turn encryption off?", text,
+        { confirmText: on ? "Turn on" : "Turn off", danger: !on }).then((yes) => {
+    if (yes) act("/admin/api/encryption", "POST", on ? "Encryption turned on" : "Encryption turned off", { enabled: on });
+  });
+});
+
+function renderCA(ca, certs) {
+  const state = !ca.implemented ? ["missing", "Not written yet"] : ca.ready ? ["active", "Running"] : ["error", "Error"];
+  $("ca-status").replaceChildren(h("span", { class: "pill " + state[0] }, "CA: " + state[1]));
+  $("s-ca").textContent = ca.ready ? "active, issued by the CA" : "CA " + state[1].toLowerCase();
+  const info = $("ca-info");
+  if (!ca.implemented) {
+    info.replaceChildren("The CA functions in ", h("b", {}, "ca/authority.py"),
+      " are not written yet. Until they are, no certificates are issued and chats use Plaintext.");
+  } else if (!ca.ready) {
+    info.replaceChildren(h("b", {}, "The CA could not start: "), ca.error || "unknown error");
+  } else {
+    const c = ca.certificate;
+    info.replaceChildren(h("b", {}, c.subject), " · self-signed CA certificate · valid until ",
+      h("b", {}, fmtDate(c.not_after)), " · the CA's private key stays on the server");
+  }
+  const body = $("certs");
+  body.replaceChildren();
+  if (!certs.length) { body.append(h("tr", {}, h("td", { colspan: 7, class: "empty" }, "No certificates issued yet"))); return; }
+  for (const c of certs) {
+    const label = { active: "Active", revoked: "Revoked", replaced: "Replaced" }[c.status] || c.status;
+    body.append(h("tr", {},
+      h("td", {}, h("b", {}, "#" + c.serial)),
+      h("td", {}, h("b", {}, displayName(c.username)), h("div", { class: "muted" }, "@" + c.username)),
+      h("td", {}, h("span", { class: "pill " + c.status }, label)),
+      h("td", { class: "hide-sm muted" }, fmtDate(c.issued_at)),
+      h("td", { class: "muted" }, fmtDate(c.expires_at)),
+      h("td", { class: "hide-sm" }, h("span", { class: "payload", style: "max-width:220px", title: c.public_key }, c.public_key)),
+      h("td", { class: "actions" }, c.status === "active" && h("button", { class: "btn-revoke", onclick: () => revokeCert(c) }, "Revoke")),
+    ));
+  }
+}
+
+function revokeCert(c) {
+  confirmThen("Revoke certificate",
+    `Revoke certificate #${c.serial} of ${displayName(c.username)} (@${c.username})? They are logged out, ` +
+    "other users stop trusting this key, and their app creates a new key pair at the next log-in.",
+    "Revoke", () => act(`/admin/api/certificates/${c.serial}/revoke`, "POST", "Certificate revoked"));
+}
+
+// ---------------------------------------------------------------- actions
+function actionsButton(u, self) {
+  const btn = h("button", { class: "dots", title: "Actions", onclick: (e) => { e.stopPropagation(); toggleMenu(btn, u, self); } }, "⋯");
+  return btn;
+}
+
+function closeMenu() {
+  if (openMenu) { openMenu.menu.remove(); openMenu.btn.classList.remove("open"); openMenu = null; }
+}
+document.addEventListener("click", closeMenu);
+
+function toggleMenu(btn, u, self) {
+  const same = openMenu && openMenu.btn === btn;
+  closeMenu();
+  if (same) return;
+  const item = (label, fn, danger = false) => h("button", { class: danger ? "danger" : "", onclick: (e) => { e.stopPropagation(); closeMenu(); fn(); } }, label);
+  const items = [item("Reset password…", () => resetPassword(u))];
+  if (!self) {
+    items.push(item("Force log out", () => act(`/admin/api/users/${u.username}/logout`, "POST", `${u.display_name} was logged out`)));
+    items.push(u.is_admin ? item("Remove admin role", () => act(`/admin/api/users/${u.username}/unadmin`, "POST", `${u.display_name} is no longer an admin`))
+                          : item("Make admin", () => act(`/admin/api/users/${u.username}/admin`, "POST", `${u.display_name} is now an admin`)));
+    items.push(h("hr"));
+    items.push(u.disabled
+      ? item("Enable account", () => act(`/admin/api/users/${u.username}/enable`, "POST", `${u.display_name} can log in again`))
+      : item("Disable account…", () => confirmThen("Disable account?",
+          `${u.display_name} (@${u.username}) will be logged out everywhere and won't be able to log in until you enable the account again.`,
+          "Disable", () => act(`/admin/api/users/${u.username}/disable`, "POST", `${u.display_name} was disabled`)), true));
+    items.push(item("Delete account…", () => confirmThen("Delete account?",
+      `This permanently deletes ${u.display_name} (@${u.username}), their messages and their certificates. This cannot be undone.`,
+      "Delete", () => act(`/admin/api/users/${u.username}`, "DELETE", `${u.display_name} was deleted`)), true));
+  }
+  const menu = h("div", { class: "menu", onclick: (e) => e.stopPropagation() }, items);
+  btn.parentElement.append(menu);
+  btn.classList.add("open");
+  openMenu = { btn, menu };
+}
+
+async function act(path, method, success, body) {
+  try {
+    await api(method, path, body);
+    toast(success);
+    await refresh();
+  } catch (err) {
+    if (err.message !== "Not logged in") toast(err.message, true);
+  }
+}
+
+function modal(title, text, { confirmText = "Confirm", danger = false, input = false } = {}) {
+  return new Promise((resolve) => {
+    modalOpen = true;
+    const field = input ? h("input", { class: "input", type: "password", placeholder: "New password (at least 4 characters)", style: "margin-top:14px" }) : null;
+    const close = (value) => { modalOpen = false; overlay.remove(); resolve(value); };
+    const ok = () => close(input ? field.value : true);
+    const overlay = h("div", { class: "overlay", onclick: (e) => { if (e.target === overlay) close(null); } },
+      h("div", { class: "card modal" },
+        h("h3", {}, title), h("p", {}, text), field,
+        h("div", { class: "row" },
+          h("button", { class: "btn", onclick: () => close(null) }, "Cancel"),
+          h("button", { class: "confirm" + (danger ? " danger" : ""), onclick: ok }, confirmText))));
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") close(null);
+      if (e.key === "Enter" && e.target === field) ok();
+    });
+    document.body.append(overlay);
+    (field || overlay.querySelector(".confirm")).focus();
+  });
+}
+
+async function confirmThen(title, text, confirmText, fn) {
+  if (await modal(title, text, { confirmText, danger: true })) fn();
+}
+
+async function resetPassword(u) {
+  const pw = await modal("Reset password", `Set a new password for ${u.display_name} (@${u.username}).` +
+    (me && u.username === me.username ? "" : " They will be logged out and must use the new password."),
+    { confirmText: "Set password", input: true });
+  if (pw == null) return;
+  if (pw.length < 4) { toast("Password must be at least 4 characters", true); return; }
+  act(`/admin/api/users/${u.username}/password`, "POST", `Password changed for ${u.display_name}`, { password: pw });
+}
+
+$("search").addEventListener("input", renderUsers);
+
+// ---------------------------------------------------------------- boot
+if (sessionStorage.getItem(TOKEN_KEY)) start().catch(() => showLogin()); else showLogin();
+</script>
+</body>
+</html>
