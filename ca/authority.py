@@ -67,6 +67,11 @@ CA_NAME = "SealedPost CA"
 CA_VALIDITY_DAYS = 3650      # the CA's own certificate
 USER_VALIDITY_DAYS = 365     # user certificates
 
+# Devices' clocks are never exactly in sync with the server's. Without some
+# slack, a device whose clock is even 1 second behind sees a certificate the
+# server has just issued as "not valid yet" and rejects it.
+CLOCK_SKEW = timedelta(minutes=10)
+
 FIELDS = ("version", "serial", "subject", "public_key", "issuer", "not_before", "not_after")
 
 
@@ -150,7 +155,7 @@ def verify_certificate(cert: dict, ca_certificate: dict) -> bool:
       * cert["issuer"] == ca_certificate["subject"]
       * the signature over signed_part(cert) checks out with
         ca_certificate["public_key"]
-      * not_before <= now() <= not_after
+      * not_before <= now() <= not_after  (allowing CLOCK_SKEW either way)
 
     Return False (don't raise) for anything wrong. The app checks separately
     that cert["subject"] is the user it is talking to, and the server tells it
@@ -165,6 +170,6 @@ def verify_certificate(cert: dict, ca_certificate: dict) -> bool:
         signature = bytes.fromhex(cert["signature"])
         if not primitives.rsa_verify(ca_certificate["public_key"], signed_part(cert), signature):
             return False
-        return parse(cert["not_before"]) <= now() <= parse(cert["not_after"])
+        return parse(cert["not_before"]) - CLOCK_SKEW <= now() <= parse(cert["not_after"]) + CLOCK_SKEW
     except Exception:
         return False

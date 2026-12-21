@@ -78,8 +78,8 @@ class CryptoEngine:
         except Exception as e:
             raise CertificateError(f"could not check the certificate: {_err(e)}") from None
         if not ok:
-            raise CertificateError(f"{subject}'s certificate is NOT signed by the CA (or has expired). "
-                                   "Their key is not trusted.")
+            raise CertificateError(f"{subject}'s certificate is NOT signed by the CA, has expired, or this "
+                                   "device's date and time are wrong. Their key is not trusted.")
         if cert.get("subject") != subject:
             raise CertificateError(f"the certificate is for {cert.get('subject')!r}, not {subject!r}")
         if public_key is not None and cert.get("public_key") != public_key:
