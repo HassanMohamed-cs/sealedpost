@@ -58,8 +58,10 @@ bytes and the certificate is JSON: encode it as hex or base64 text.
 import json
 from datetime import datetime, timedelta, timezone
 
+from algorithms import primitives
+
 # Set to True once create_ca, issue_certificate and verify_certificate work.
-implemented = False
+implemented = True
 
 CA_NAME = "SealedPost CA"
 CA_VALIDITY_DAYS = 3650      # the CA's own certificate
@@ -100,8 +102,20 @@ def create_ca() -> tuple[dict, str]:
 
     The server keeps ca_private_key secret and never sends it to anyone.
     """
-    # TODO
-    raise NotImplementedError("create_ca is not written yet")
+    ca_public, ca_private = primitives.rsa_generate_keypair()
+    start = now()
+    cert = {
+        "version": 1,
+        "serial": 0,
+        "subject": CA_NAME,
+        "public_key": ca_public,
+        "issuer": CA_NAME,
+        "not_before": iso(start),
+        "not_after": iso(start + timedelta(days=CA_VALIDITY_DAYS)),
+    }
+    signature = primitives.rsa_sign(ca_private, signed_part(cert))
+    cert["signature"] = signature.hex()
+    return cert, ca_private
 
 
 def issue_certificate(username: str, public_key: str, serial: int,
@@ -113,8 +127,19 @@ def issue_certificate(username: str, public_key: str, serial: int,
     serial, valid from now() for USER_VALIDITY_DAYS), sign signed_part(cert)
     with ca_private_key and return it.
     """
-    # TODO
-    raise NotImplementedError("issue_certificate is not written yet")
+    start = now()
+    cert = {
+        "version": 1,
+        "serial": serial,
+        "subject": username,
+        "public_key": public_key,
+        "issuer": ca_certificate["subject"],
+        "not_before": iso(start),
+        "not_after": iso(start + timedelta(days=USER_VALIDITY_DAYS)),
+    }
+    signature = primitives.rsa_sign(ca_private_key, signed_part(cert))
+    cert["signature"] = signature.hex()
+    return cert
 
 
 def verify_certificate(cert: dict, ca_certificate: dict) -> bool:
@@ -131,5 +156,15 @@ def verify_certificate(cert: dict, ca_certificate: dict) -> bool:
     that cert["subject"] is the user it is talking to, and the server tells it
     if the certificate was revoked.
     """
-    # TODO
-    raise NotImplementedError("verify_certificate is not written yet")
+    try:
+        for field in FIELDS + ("signature",):
+            if field not in cert:
+                return False
+        if cert["issuer"] != ca_certificate["subject"]:
+            return False
+        signature = bytes.fromhex(cert["signature"])
+        if not primitives.rsa_verify(ca_certificate["public_key"], signed_part(cert), signature):
+            return False
+        return parse(cert["not_before"]) <= now() <= parse(cert["not_after"])
+    except Exception:
+        return False

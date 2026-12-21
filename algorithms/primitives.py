@@ -5,8 +5,9 @@ team's files are used exactly as they wrote them. This file just converts
 formats between their functions and the app.
 
 Status:
-* AES, HMAC, HKDF  -> wired to crypto/aes/ and crypto/sha256.py (done)
-* RSA, DH          -> waiting for the team's code (still TODO)
+* AES, HMAC, HKDF          -> wired to crypto/aes/ and crypto/sha256.py (done)
+* RSA keys, sign, verify   -> wired to crypto/rsa_dh/rsa.py (done)
+* RSA encrypt/decrypt, DH  -> waiting for the team's code (still TODO)
 
 The protocol that strings these together (who sends what, key derivation,
 encrypt-then-MAC, message format) is already written in sealedpost.py.
@@ -21,6 +22,8 @@ Formats
   functions can read it back.
 * Everything else is `bytes`, or `int` for Diffie-Hellman values.
 """
+
+import json
 
 # Set to True once every function below works.
 READY = False
@@ -42,9 +45,18 @@ AES_KEY_BYTES = 32
 # can only encrypt a number smaller than its modulus n, so either use an RSA
 # modulus bigger than the DH prime, or split the data into blocks.
 
+# The team's RSA (crypto/rsa_dh/rsa.py) uses key objects; the app and the CA
+# need keys as text, so they are stored as JSON of the key's numbers.
+_PRIVATE_FIELDS = ("n", "e", "d", "p", "q", "dp", "dq", "qinv")
+
+
 def rsa_generate_keypair() -> tuple[str, str]:
-    """Return (public_key, private_key)."""
-    raise NotImplementedError("rsa_generate_keypair")
+    """Return (public_key, private_key) as JSON text."""
+    from crypto.rsa_dh.rsa import rsa_keygen
+    key = rsa_keygen()
+    public = json.dumps({"n": key.n, "e": key.e})
+    private = json.dumps({f: getattr(key, f) for f in _PRIVATE_FIELDS})
+    return public, private
 
 
 def rsa_encrypt(public_key: str, data: bytes) -> bytes:
@@ -57,12 +69,17 @@ def rsa_decrypt(private_key: str, data: bytes) -> bytes:
 
 def rsa_sign(private_key: str, data: bytes) -> bytes:
     """Sign SHA-256(data) with the private key."""
-    raise NotImplementedError("rsa_sign")
+    from crypto.rsa_dh.rsa import RSAPrivateKey, rsa_sign as team_sign
+    return team_sign(RSAPrivateKey(**json.loads(private_key)), data)
 
 
 def rsa_verify(public_key: str, data: bytes, signature: bytes) -> bool:
     """True if `signature` is a valid rsa_sign of `data` for this public key."""
-    raise NotImplementedError("rsa_verify")
+    from crypto.rsa_dh.rsa import RSAPublicKey, rsa_verify as team_verify
+    try:
+        return team_verify(RSAPublicKey(**json.loads(public_key)), data, signature)
+    except (ValueError, TypeError):
+        return False  # malformed key text: not a valid signature
 
 
 # ---------------------------------------------------------------- Diffie-Hellman
