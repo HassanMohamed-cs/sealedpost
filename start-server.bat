@@ -11,6 +11,11 @@ if not errorlevel 1 (
     goto :fail
 )
 
+netsh advfirewall firewall show rule name="SealedPost server (TCP 8000)" >nul 2>&1
+if errorlevel 1 (
+    echo [SealedPost] If other devices can't connect, double-click allow-network.bat once.
+)
+
 ".venv\Scripts\python.exe" -m backend %*
 echo.
 echo [SealedPost] The server has stopped.

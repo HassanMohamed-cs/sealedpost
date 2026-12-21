@@ -2,6 +2,8 @@
 
 import requests
 
+from algorithms.version import APP_VERSION
+
 
 class ApiError(Exception):
     pass
@@ -30,7 +32,8 @@ class Api:
         try:
             r = self.session.request(method, self.base_url + path, headers=headers, timeout=6, **kwargs)
         except requests.RequestException:
-            raise ApiError(f"Cannot reach the server at {self.base_url}") from None
+            raise ApiError(f"Cannot reach the server at {self.base_url}. Check that it is running and "
+                           "that this device is on the same network, or click Find.") from None
         if not r.ok:
             try:
                 detail = r.json().get("detail")
@@ -44,10 +47,12 @@ class Api:
     # accounts -------------------------------------------------------------
     def register(self, username: str, display_name: str, password: str) -> None:
         self._request("POST", "/register",
-                      json={"username": username, "display_name": display_name, "password": password})
+                      json={"username": username, "display_name": display_name, "password": password,
+                            "app_version": APP_VERSION})
 
     def login(self, username: str, password: str) -> dict:
-        data = self._request("POST", "/login", json={"username": username, "password": password})
+        data = self._request("POST", "/login", json={"username": username, "password": password,
+                                                     "app_version": APP_VERSION})
         self.token = data["token"]
         self.encryption = bool(data.get("encryption", False))
         return data["user"]

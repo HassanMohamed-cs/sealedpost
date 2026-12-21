@@ -1,4 +1,4 @@
-"""The crypto building blocks SealedPost needs  --  FOR THE CRYPTO TEAM TO FILL IN.
+"""The crypto building blocks SealedPost needs, connected to the team's crypto/ code.
 
 Each function here only CALLS the team's code in the crypto/ package; the
 team's files are used exactly as they wrote them. This file just converts
@@ -7,13 +7,16 @@ formats between their functions and the app.
 Status:
 * AES, HMAC, HKDF          -> wired to crypto/aes/ and crypto/sha256.py (done)
 * RSA keys, sign, verify   -> wired to crypto/rsa_dh/rsa.py (done)
-* RSA encrypt/decrypt, DH  -> waiting for the team's code (still TODO)
+* DH                       -> wired to crypto/rsa_dh/dh.py (done)
+
+RSA only signs (the DH values and the CA's certificates); nothing is
+RSA-encrypted, so no RSA encrypt/decrypt is needed.
 
 The protocol that strings these together (who sends what, key derivation,
 encrypt-then-MAC, message format) is already written in sealedpost.py.
 The CA (ca/authority.py) also uses the RSA functions below.
 
-When every function works (i.e. RSA and DH are wired too), set READY = True.
+Every function is wired, so READY = True.
 
 Formats
 -------
@@ -25,8 +28,8 @@ Formats
 
 import json
 
-# Set to True once every function below works.
-READY = False
+# True: every function below works, so the admin can turn encryption on.
+READY = True
 
 # AES key length in bytes. The team's AES is AES-256 (crypto/aes/constants.py: KEY_SIZE = 32).
 AES_KEY_BYTES = 32
@@ -36,14 +39,8 @@ AES_KEY_BYTES = 32
 
 
 # ---------------------------------------------------------------- RSA
-# Used for: each user's identity key (certified by the CA), encrypting the
-# Diffie-Hellman values in transit, and signing them so the receiver knows
-# who sent them.
-#
-# SIZE: rsa_encrypt must handle a whole Diffie-Hellman public value
-# (dh_public_bytes below), e.g. 256 bytes for a 2048-bit DH prime. Textbook RSA
-# can only encrypt a number smaller than its modulus n, so either use an RSA
-# modulus bigger than the DH prime, or split the data into blocks.
+# Used for: each user's identity key (certified by the CA), and signing the
+# Diffie-Hellman values so the receiver knows who sent them.
 
 # The team's RSA (crypto/rsa_dh/rsa.py) uses key objects; the app and the CA
 # need keys as text, so they are stored as JSON of the key's numbers.
@@ -57,14 +54,6 @@ def rsa_generate_keypair() -> tuple[str, str]:
     public = json.dumps({"n": key.n, "e": key.e})
     private = json.dumps({f: getattr(key, f) for f in _PRIVATE_FIELDS})
     return public, private
-
-
-def rsa_encrypt(public_key: str, data: bytes) -> bytes:
-    raise NotImplementedError("rsa_encrypt")
-
-
-def rsa_decrypt(private_key: str, data: bytes) -> bytes:
-    raise NotImplementedError("rsa_decrypt")
 
 
 def rsa_sign(private_key: str, data: bytes) -> bytes:
@@ -88,17 +77,24 @@ def rsa_verify(public_key: str, data: bytes, signature: bytes) -> bool:
 
 def dh_generate() -> tuple[int, int]:
     """Return (private_value, public_value): a random a, and A = g^a mod p."""
-    raise NotImplementedError("dh_generate")
+    from crypto.rsa_dh.dh import dh_generate_keypair
+    return dh_generate_keypair()
 
 
 def dh_shared_secret(private_value: int, peer_public_value: int) -> bytes:
-    """Return (peer_public_value ^ private_value mod p) as bytes."""
-    raise NotImplementedError("dh_shared_secret")
+    """Return (peer_public_value ^ private_value mod p) as bytes.
+
+    Raises ValueError if the peer's value is invalid (out of range or not in
+    the DH subgroup), so the key exchange is aborted instead of using a weak key.
+    """
+    from crypto.rsa_dh.dh import dh_compute_shared, int_to_fixed_bytes
+    return int_to_fixed_bytes(dh_compute_shared(private_value, peer_public_value))
 
 
 def dh_public_bytes(public_value: int) -> bytes:
     """A DH public value as fixed-length big-endian bytes (length of p)."""
-    raise NotImplementedError("dh_public_bytes")
+    from crypto.rsa_dh.dh import int_to_fixed_bytes
+    return int_to_fixed_bytes(public_value)
 
 
 # ---------------------------------------------------------------- AES

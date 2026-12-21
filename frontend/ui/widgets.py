@@ -219,6 +219,9 @@ class MessageRow(QWidget):
         super().__init__(parent)
         self.mine = mine
         self.msg_id: int | None = None
+        # Never take extra height: in a short chat the empty space must stay below
+        # the messages, not be shared out between the rows (which made bubbles tall).
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 8 if show_header else 1, 0, 1)
         outer.setSpacing(10)

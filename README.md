@@ -19,17 +19,23 @@ Needs Python 3.11+. Double-click (first run installs everything):
 | `start-app.bat` | `start-app.command` | app only |
 | `start-server.bat` | `start-server.command` | server only |
 
-Mac: run `chmod +x *.command` once. Server address: `http://127.0.0.1:8000` locally, or the address the server prints. Windows firewall: allow Python on private networks.
+Mac: run `chmod +x *.command` once.
+
+## Other devices
+1. Start the server on one computer. On Windows, double-click `allow-network.bat` once so the firewall lets other devices in.
+2. On each device, open the app: it finds the server on the same Wi-Fi by itself (or click **Find**, or type the address the server window shows).
+3. **Sign up** on any device. Every device and the server must run the same version: an out-of-date app is told to pull the latest code.
 
 ## Admin panel
-`http://<server>:8000/admin`, login `admin` / `admin` (change it). Manage users, revoke certificates, and turn encryption on/off for everyone. The switch stays disabled until the crypto and CA are finished.
+`http://<server>:8000/admin`, login `admin` / `admin` (change it). Manage users, revoke certificates, and turn encryption on/off for everyone (off on a new server).
 
 ## Encryption
-AES encrypts messages, DH agrees the key, RSA encrypts and signs the DH values, the CA certifies RSA keys, HKDF derives keys, HMAC detects tampering.
+AES-256 encrypts messages, DH agrees the key, RSA signs the DH values (so nobody can swap them), the CA certifies RSA keys, HKDF derives the AES and HMAC keys, HMAC detects tampering.
 
-To finish it, fill in:
-- `algorithms/primitives.py`: RSA and DH (AES, HMAC, HKDF already call `crypto/`), then `READY = True`
-- `ca/authority.py`: `create_ca`, `issue_certificate`, `verify_certificate`, then `implemented = True`
+- `crypto/`: the team's algorithms
+- `algorithms/primitives.py`: connects them to the app
+- `algorithms/sealedpost.py`: the protocol
+- `ca/authority.py`: the CA
 
 ## Wireshark
 Traffic is plain `http`/`ws` on purpose. Filter `tcp.port == 8000` (loopback adapter if all on one PC). Toggle encryption in the admin panel to compare plaintext and ciphertext.

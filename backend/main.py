@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 import algorithms
+from algorithms.version import APP_VERSION
 
 from . import ca_service, db
 from .ca_service import CAError
@@ -40,11 +41,27 @@ class RegisterBody(BaseModel):
     username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     display_name: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=4, max_length=128)
+    app_version: int | None = None   # older apps don't send it
 
 
 class LoginBody(BaseModel):
     username: str
     password: str
+    app_version: int | None = None
+    client: str | None = None        # "admin-panel" for the web page
+
+
+def check_app_version(version: int | None) -> None:
+    """Refuse apps that run a different version of SealedPost than this server."""
+    if version == APP_VERSION:
+        return
+    if version is not None and version > APP_VERSION:
+        detail = ("The server is running an older version of SealedPost than this app. "
+                  "Update the server's copy (Fetch origin, then Pull origin) and restart the server.")
+    else:
+        detail = ("This copy of SealedPost is out of date. Update it (Fetch origin, then Pull origin "
+                  "in GitHub Desktop, or git pull), then restart the app.")
+    raise HTTPException(status_code=426, detail=detail)
 
 
 class CertificateRequest(BaseModel):
@@ -149,8 +166,14 @@ manager = ConnectionManager()
 
 # ---------------------------------------------------------------- REST endpoints
 
+@app.get("/version")
+def version():
+    return {"app": "SealedPost", "app_version": APP_VERSION}
+
+
 @app.post("/register")
 def register(body: RegisterBody):
+    check_app_version(body.app_version)
     if not db.create_user(body.username.lower(), body.display_name.strip(), body.password):
         raise HTTPException(status_code=409, detail="Username already taken")
     return {"ok": True}
@@ -158,6 +181,8 @@ def register(body: RegisterBody):
 
 @app.post("/login")
 def login(body: LoginBody):
+    if body.client != "admin-panel":
+        check_app_version(body.app_version)
     username = body.username.lower()
     if not db.check_password(username, body.password):
         raise HTTPException(status_code=401, detail="Wrong username or password")

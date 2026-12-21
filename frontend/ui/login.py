@@ -1,17 +1,37 @@
 """Login / sign-up screen."""
 
-from PySide6.QtCore import QSize, Qt, Signal
+import re
+import socket
+import threading
+from urllib.parse import urlparse
+
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QApplication, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget)
 from PySide6.QtGui import QColor
 
-from ..api import Api, ApiError
+from ..api import Api, ApiError, normalize_url
+from ..discovery import find_servers
 from ..store import load_settings, save_settings
 from . import icons, theme
 
 
+USERNAME_RULE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+
+
+def server_reachable(url: str, timeout: float = 0.6) -> bool:
+    """Quick check that something is listening at the server address."""
+    try:
+        u = urlparse(normalize_url(url))
+        with socket.create_connection((u.hostname, u.port or 80), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
 class LoginWindow(QWidget):
     logged_in = Signal(object, dict)  # (Api, user)
+    _found = Signal(list, bool)       # (servers, automatic): result of a network search
 
     def __init__(self) -> None:
         super().__init__()
@@ -57,7 +77,27 @@ class LoginWindow(QWidget):
         lay.addSpacing(16)
 
         settings = load_settings()
-        self.server = self._field(lay, "SERVER ADDRESS", settings.get("server", "http://127.0.0.1:8000"))
+        server_head = QHBoxLayout()
+        server_label = QLabel("SERVER ADDRESS")
+        server_label.setObjectName("fieldLabel")
+        self.find_btn = QPushButton("Find")
+        self.find_btn.setObjectName("link")
+        self.find_btn.setCursor(Qt.PointingHandCursor)
+        self.find_btn.setToolTip("Search this network for a SealedPost server")
+        self.find_btn.clicked.connect(lambda: self.find_server(automatic=False))
+        server_head.addWidget(server_label)
+        server_head.addStretch()
+        server_head.addWidget(self.find_btn)
+        lay.addSpacing(6)
+        lay.addLayout(server_head)
+        self.server = QLineEdit(settings.get("server", "http://127.0.0.1:8000"))
+        self.server.setObjectName("field")
+        lay.addWidget(self.server)
+        self.server_note = QLabel("")
+        self.server_note.setObjectName("loginSubtitle")
+        self.server_note.setWordWrap(True)
+        self.server_note.hide()
+        lay.addWidget(self.server_note)
         self.username = self._field(lay, "USERNAME", settings.get("username", ""))
         self.display_label, self.display_name = self._field(lay, "DISPLAY NAME", "", with_label=True)
         self.password = self._field(lay, "PASSWORD", "")
@@ -99,6 +139,38 @@ class LoginWindow(QWidget):
         self._apply_mode()
         (self.password if self.username.text() else self.username).setFocus()
 
+        # On a new device the saved address is usually wrong: look for the server once at start-up.
+        self._found.connect(self._on_found)
+        QTimer.singleShot(300, self._check_saved_server)
+
+    # ---- finding the server on the network -----------------------------------
+    def _note(self, text: str) -> None:
+        self.server_note.setText(text)
+        self.server_note.setVisible(bool(text))
+
+    def _check_saved_server(self) -> None:
+        url = self.server.text().strip()
+        threading.Thread(target=lambda: None if url and server_reachable(url)
+                         else self._found.emit(find_servers(), True), daemon=True).start()
+
+    def find_server(self, automatic: bool = False) -> None:
+        self.find_btn.setEnabled(False)
+        self.find_btn.setText("Searching…")
+        threading.Thread(target=lambda: self._found.emit(find_servers(), automatic), daemon=True).start()
+
+    def _on_found(self, servers: list, automatic: bool) -> None:
+        self.find_btn.setEnabled(True)
+        self.find_btn.setText("Find")
+        if not servers:
+            if not automatic:
+                self._note("No server found on this network. Check that the server is running and that "
+                           "both devices are on the same Wi-Fi, or type its address (the server window shows it).")
+            return
+        url = servers[0]["url"]
+        self.server.setText(url)
+        more = f" ({len(servers)} servers found, using the first.)" if len(servers) > 1 else ""
+        self._note(f"Found the server at {url}.{more}")
+
     def _field(self, lay, label: str, value: str, with_label: bool = False):
         lab = QLabel(label)
         lab.setObjectName("fieldLabel")
@@ -132,6 +204,17 @@ class LoginWindow(QWidget):
         if not server or not username or not password:
             self.error.setText("Please fill in all fields.")
             return
+        if self.signup_mode:
+            if not USERNAME_RULE.match(username):
+                self.error.setText("Usernames are 3 to 32 characters: letters, numbers, dots, dashes "
+                                   "and underscores (no spaces).")
+                return
+            if len(password) < 4:
+                self.error.setText("The password needs at least 4 characters.")
+                return
+            if len(display) > 64:
+                self.error.setText("The display name can be at most 64 characters.")
+                return
 
         self.primary.setEnabled(False)
         self.error.setText("")

@@ -1,5 +1,5 @@
 """The SealedPost scheme: AES for messages, Diffie-Hellman for the key,
-RSA to protect the key exchange, and a CA so RSA keys can be trusted.
+RSA signatures to authenticate the key exchange, and a CA so RSA keys can be trusted.
 
 Already written: only the building blocks in primitives.py (crypto team)
 and the CA in ca/authority.py are left to fill in.
@@ -12,19 +12,19 @@ and the CA in ca/authority.py are left to fill in.
 2. KEY EXCHANGE (first message in a chat, or "Restart key exchange")
    Alice                                             Bob
    a, A = dh_generate()
-   init: A encrypted with Bob's RSA key,
-         signed with Alice's RSA key   ───────────▶  check Alice's certificate
-                                                     decrypt A, check signature
+   init: A, signed with Alice's RSA key ─────────▶  check Alice's certificate
+                                                     check the signature on A
                                                      b, B = dh_generate()
-                                     ◀───────────── reply: B encrypted with Alice's key,
-                                                     signed with Bob's key (covers A and B)
+                                     ◀───────────── reply: B, signed with Bob's key
+                                                     (the signature covers A and B)
    check Bob's certificate,
-   decrypt B, check signature
+   check the signature on A and B
    Both: secret = DH shared secret
          HKDF(secret) -> AES key + HMAC key   (one pair per session id "sid")
 
-   Encrypting A/B keeps the DH values hidden; signing them proves who sent them
-   (anyone can encrypt to Bob's public key, only Alice can sign as Alice).
+   A and B are public values, so they are sent as they are: seeing them does not
+   reveal the secret (discrete logarithm problem). The RSA signatures prove who
+   sent them, so nobody in the middle can swap in their own DH value.
 
 3. MESSAGES
    payload = {"v":1, "sid":..., "from":..., "ct": AES(key, text), "tag": HMAC(...)}
@@ -39,7 +39,7 @@ import secrets
 from . import primitives as P
 from .base import Algorithm, CipherContext
 
-VERSION = 1
+VERSION = 2  # 2: DH values are signed, no longer RSA-encrypted
 MAC_KEY_BYTES = 32
 
 
@@ -73,7 +73,7 @@ def _mac_input(sender: str, sid: str, ct: bytes) -> bytes:
 
 class SealedPost(Algorithm):
     name = "SealedPost"
-    description = "AES messages, Diffie-Hellman key exchange protected by RSA, CA-certified keys"
+    description = "AES messages, Diffie-Hellman key exchange signed with RSA, CA-certified keys"
     uses_certificate = True
     uses_handshake = True
 
@@ -102,7 +102,7 @@ class SealedPost(Algorithm):
     # ---- key exchange --------------------------------------------------------
     def start_handshake(self, ctx: CipherContext) -> None:
         state = self._state(ctx)
-        peer_key = self._need_peer_key(ctx)
+        self._need_peer_key(ctx)  # their certificate is needed to check the reply
         sid = secrets.token_hex(8)
         a, A = P.dh_generate()
         A_bytes = P.dh_public_bytes(A)
@@ -110,7 +110,7 @@ class SealedPost(Algorithm):
         state["pending"][sid] = {"a": format(a, "x"), "A": b64(A_bytes)}
         ctx.send_handshake(json.dumps({
             "v": VERSION, "type": "init", "sid": sid,
-            "A": b64(P.rsa_encrypt(peer_key, A_bytes)),
+            "A": b64(A_bytes),
             "sig": b64(signature),
         }))
 
@@ -130,7 +130,7 @@ class SealedPost(Algorithm):
         state = self._state(ctx)
         peer_key = self._need_peer_key(ctx)
         sid = msg["sid"]
-        A_bytes = P.rsa_decrypt(ctx.my_private_key, unb64(msg["A"]))
+        A_bytes = unb64(msg["A"])
         if not P.rsa_verify(peer_key, _transcript("init", sid, ctx.peer, ctx.me, A_bytes), unb64(msg["sig"])):
             raise HandshakeError(f"the signature on {ctx.peer}'s key exchange is not valid")
 
@@ -143,7 +143,7 @@ class SealedPost(Algorithm):
                                _transcript("reply", sid, ctx.peer, ctx.me, A_bytes, B_bytes))
         ctx.send_handshake(json.dumps({
             "v": VERSION, "type": "reply", "sid": sid,
-            "B": b64(P.rsa_encrypt(peer_key, B_bytes)),
+            "B": b64(B_bytes),
             "sig": b64(signature),
         }))
 
@@ -156,7 +156,7 @@ class SealedPost(Algorithm):
         if pending is None:
             raise HandshakeError("reply to a key exchange this device did not start")
         A_bytes = unb64(pending["A"])
-        B_bytes = P.rsa_decrypt(ctx.my_private_key, unb64(msg["B"]))
+        B_bytes = unb64(msg["B"])
         if not P.rsa_verify(peer_key, _transcript("reply", sid, ctx.me, ctx.peer, A_bytes, B_bytes),
                             unb64(msg["sig"])):
             raise HandshakeError(f"the signature on {ctx.peer}'s key exchange reply is not valid")

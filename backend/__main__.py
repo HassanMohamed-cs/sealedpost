@@ -31,9 +31,13 @@ if __name__ == "__main__":
         db.set_admin(name, True)
         raise SystemExit(f"'{name}' is now an admin")
 
+    from . import db, discovery
     print(f"\n  Other devices connect to:  http://{local_ip()}:{args.port}")
     print(f"  Admin panel:               http://{local_ip()}:{args.port}/admin")
-    from . import db
+    if discovery.start(args.port):
+        print("  Apps on this network find this server with the Find button.")
+    else:
+        print(f"  (Find button unavailable: UDP port {discovery.DISCOVERY_PORT} is in use.)")
     if db.check_password(db.DEFAULT_ADMIN_USERNAME, db.DEFAULT_ADMIN_PASSWORD):
         print("  Default admin login:       admin / admin  (change it in the admin panel)")
     print()
