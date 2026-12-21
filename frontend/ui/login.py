@@ -6,13 +6,14 @@ import threading
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QApplication, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QGraphicsDropShadowEffect, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QToolButton, QVBoxLayout, QWidget)
 from PySide6.QtGui import QColor
 
 from ..api import Api, ApiError, normalize_url
 from ..discovery import find_servers
-from ..store import load_settings, save_settings
+from ..store import LocalStore, load_settings, save_settings
+from ..vault import WrongPassword
 from . import icons, theme
 
 
@@ -30,7 +31,7 @@ def server_reachable(url: str, timeout: float = 0.6) -> bool:
 
 
 class LoginWindow(QWidget):
-    logged_in = Signal(object, dict)  # (Api, user)
+    logged_in = Signal(object, dict, object)  # (Api, user, LocalStore)
     _found = Signal(list, bool)       # (servers, automatic): result of a network search
 
     def __init__(self) -> None:
@@ -233,6 +234,34 @@ class LoginWindow(QWidget):
             QApplication.restoreOverrideCursor()
             self.primary.setEnabled(True)
 
+        store = self._open_store(api, username, password)
+        if store is None:
+            api.logout()
+            return
         save_settings(server=api.base_url, username=username, server_id=api.server_id)
         self.password.clear()
-        self.logged_in.emit(api, user)
+        self.logged_in.emit(api, user, store)
+
+    def _open_store(self, api: Api, username: str, password: str) -> LocalStore | None:
+        """Unlock this user's data on this device. None if the user cancelled."""
+        old = None
+        while True:
+            try:
+                return LocalStore(api.base_url, username, password, api.server_id, old_password=old)
+            except WrongPassword:
+                pass
+            old, ok = QInputDialog.getText(
+                self, "Unlock your saved keys",
+                "Your keys and messages on this device are locked with your previous password.\n"
+                + ("That password is not right. Try again, " if old is not None else "Enter it to unlock them, ")
+                + "or press Cancel for other options.", QLineEdit.Password)
+            if ok:
+                continue
+            answer = QMessageBox.question(
+                self, "Start without the old data?",
+                "Continue with new keys on this device? Older encrypted messages will not be readable here. "
+                "The locked file is kept, not deleted.")
+            if answer != QMessageBox.Yes:
+                return None
+            LocalStore.set_aside(api.base_url, username, api.server_id)
+            old = None

@@ -5,7 +5,6 @@ clients send it (ciphertext once the crypto team's algorithms are plugged in).
 """
 
 import hashlib
-import json
 import secrets
 import sqlite3
 import threading
@@ -45,22 +44,6 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS ca_state (
-    id          INTEGER PRIMARY KEY CHECK (id = 1),
-    certificate TEXT NOT NULL,          -- the CA's own certificate (JSON)
-    private_key TEXT NOT NULL,          -- the CA's private key: never leaves the server
-    created_at  TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS certificates (
-    serial      INTEGER PRIMARY KEY AUTOINCREMENT,
-    username    TEXT NOT NULL,
-    public_key  TEXT NOT NULL,
-    certificate TEXT,                   -- JSON, NULL while being issued
-    issued_at   TEXT NOT NULL,
-    expires_at  TEXT,
-    status      TEXT NOT NULL DEFAULT 'issuing'   -- issuing | active | replaced | revoked
-);
-CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(username);
 CREATE TABLE IF NOT EXISTS handshakes (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     sender     TEXT NOT NULL,
@@ -261,68 +244,6 @@ def set_encryption_enabled(enabled: bool) -> None:
     set_setting("encryption_enabled", "1" if enabled else "0")
 
 
-# ---------------------------------------------------------------- certificate authority
-# The CA itself is in ca/authority.py; this only stores its output.
-
-def get_ca() -> tuple[dict, str] | None:
-    rows = _query("SELECT certificate, private_key FROM ca_state WHERE id = 1")
-    return (json.loads(rows[0]["certificate"]), rows[0]["private_key"]) if rows else None
-
-
-def save_ca(certificate: dict, private_key: str) -> None:
-    _execute("INSERT INTO ca_state VALUES (1, ?, ?, ?)", (json.dumps(certificate), private_key, now()))
-
-
-def reserve_serial(username: str, public_key: str) -> int:
-    """Book the next serial number before the CA signs."""
-    return _execute("INSERT INTO certificates (username, public_key, issued_at) VALUES (?, ?, ?)",
-                    (username, public_key, now()))
-
-
-def discard_serial(serial: int) -> None:
-    _execute("DELETE FROM certificates WHERE serial = ? AND status = 'issuing'", (serial,))
-
-
-def store_certificate(serial: int, username: str, certificate: dict) -> None:
-    """Save an issued certificate; the user's previous one becomes 'replaced'."""
-    with _lock:
-        _conn.execute("UPDATE certificates SET status = 'replaced' WHERE username = ? AND status = 'active'",
-                      (username,))
-        _conn.execute("UPDATE certificates SET certificate = ?, expires_at = ?, status = 'active' WHERE serial = ?",
-                      (json.dumps(certificate), str(certificate.get("not_after", "")), serial))
-        _conn.commit()
-
-
-def active_certificate(username: str) -> dict | None:
-    rows = _query("SELECT * FROM certificates WHERE username = ? AND status = 'active' "
-                  "ORDER BY serial DESC LIMIT 1", (username,))
-    if not rows:
-        return None
-    row = dict(rows[0])
-    row["certificate"] = json.loads(row["certificate"])
-    return row
-
-
-def key_was_revoked(username: str, public_key: str) -> bool:
-    return bool(_query("SELECT 1 FROM certificates WHERE username = ? AND public_key = ? "
-                       "AND status = 'revoked'", (username, public_key)))
-
-
-def list_certificates() -> list[dict]:
-    rows = _query("SELECT serial, username, public_key, issued_at, expires_at, status "
-                  "FROM certificates WHERE status != 'issuing' ORDER BY serial DESC")
-    return [dict(r) for r in rows]
-
-
-def revoke_certificate(serial: int) -> str | None:
-    """Revoke an active certificate; return its owner, or None if there was nothing to revoke."""
-    rows = _query("SELECT username FROM certificates WHERE serial = ? AND status = 'active'", (serial,))
-    if not rows:
-        return None
-    _execute("UPDATE certificates SET status = 'revoked' WHERE serial = ?", (serial,))
-    return rows[0]["username"]
-
-
 # ---------------------------------------------------------------- handshakes
 # Key-exchange messages (e.g. Diffie-Hellman public values). Stored so they
 # reach the other user even if they are offline at the time.
@@ -374,7 +295,6 @@ def admin_stats() -> dict:
         "messages": _query("SELECT COUNT(*) AS n FROM messages")[0]["n"],
         "messages_today": _query(
             "SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?", (now()[:10],))[0]["n"],
-        "certificates": _query("SELECT COUNT(*) AS n FROM certificates WHERE status = 'active'")[0]["n"],
     }
 
 
@@ -419,7 +339,7 @@ def delete_user(username: str) -> None:
             "DELETE FROM handshakes WHERE sender = ? OR recipient = ?",
         ):
             _conn.execute(sql, (username, username))
-        for table in ("sessions", "certificates", "users"):
+        for table in ("sessions", "users"):
             _conn.execute(f"DELETE FROM {table} WHERE username = ?", (username,))
         _conn.commit()
 

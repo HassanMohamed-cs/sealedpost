@@ -10,7 +10,7 @@ if [ ! -x .venv/bin/python ]; then
     fi
 fi
 
-if ! .venv/bin/python -c "import fastapi, uvicorn, websockets, PySide6, requests" 2>/dev/null; then
+if ! .venv/bin/python -c "import fastapi, uvicorn, websockets, PySide6, requests, asn1crypto" 2>/dev/null; then
     echo "[SealedPost] Installing the required packages. This takes a minute the first time..."
     if ! .venv/bin/python -m pip install --disable-pip-version-check -r requirements.txt; then
         echo "[SealedPost] Installing the packages failed. Check your internet connection and try again."

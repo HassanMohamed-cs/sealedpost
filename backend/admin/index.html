@@ -208,7 +208,7 @@
     <div class="card panel">
       <div class="panel-head">
         <div><h3>Certificate Authority</h3>
-          <p>The CA signs each user's RSA public key. Apps check these certificates before a key exchange. Revoking one logs the user out; their app makes a new key pair at the next log-in.</p></div>
+          <p>The CA issues an X.509 certificate for each user's RSA public key. Apps check these certificates before a key exchange. Revoking one logs the user out; their app makes a new key pair at the next log-in.</p></div>
         <div class="spacer"></div>
         <span id="ca-status"></span>
       </div>
@@ -331,7 +331,7 @@ async function refresh() {
   $("s-messages").textContent = stats.messages;
   $("s-today").textContent = stats.messages_today + " today";
   $("s-disabled").textContent = stats.disabled;
-  $("s-certs").textContent = stats.certificates;
+  $("s-certs").textContent = certs.filter((c) => c.status === "active").length;
   users = userList;
   renderUsers();
   renderMessages(messages);
@@ -454,19 +454,16 @@ $("enc-btn").addEventListener("click", () => {
 });
 
 function renderCA(ca, certs) {
-  const state = !ca.implemented ? ["missing", "Not written yet"] : ca.ready ? ["active", "Running"] : ["error", "Error"];
+  const state = ca.ready ? ["active", "Running"] : ["error", "Not available"];
   $("ca-status").replaceChildren(h("span", { class: "pill " + state[0] }, "CA: " + state[1]));
   $("s-ca").textContent = ca.ready ? "active, issued by the CA" : "CA " + state[1].toLowerCase();
   const info = $("ca-info");
-  if (!ca.implemented) {
-    info.replaceChildren("The CA functions in ", h("b", {}, "ca/authority.py"),
-      " are not written yet. Until they are, no certificates are issued and chats use Plaintext.");
-  } else if (!ca.ready) {
-    info.replaceChildren(h("b", {}, "The CA could not start: "), ca.error || "unknown error");
+  if (!ca.ready) {
+    info.replaceChildren(h("b", {}, "Problem: "), ca.error || "unknown error");
   } else {
-    const c = ca.certificate;
-    info.replaceChildren(h("b", {}, c.subject), " · self-signed CA certificate · valid until ",
-      h("b", {}, fmtDate(c.not_after)), " · the CA's private key stays on the server");
+    info.replaceChildren(h("b", {}, ca.name), " · self-signed X.509 certificate · valid until ",
+      h("b", {}, fmtDate(ca.not_after)), " · SHA-256 fingerprint ", h("b", {}, ca.fingerprint.slice(0, 16) + "…"),
+      " · separate program: its private key never reaches the chat server");
   }
   const body = $("certs");
   body.replaceChildren();

@@ -1,15 +1,22 @@
 """Per-user data kept on this device only (never sent to the server):
 
-* my RSA key pair (the private key never leaves this device)
+* my RSA key pair (the private key never leaves this device) and my certificate
 * per-chat sessions: the AES/HMAC keys agreed by each Diffie-Hellman exchange
 * plaintext of messages already decrypted / sent
 * pinned chats
+
+Keys, sessions and message texts are encrypted with a key that only the log-in
+password opens (see vault.py).
 """
 
 import json
+import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlparse
+
+from .vault import Vault, WrongPassword
 
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -27,6 +34,7 @@ def _write_json(path: Path, data: dict) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.chmod(tmp, 0o600)  # only this user account may read it (Mac)
     tmp.replace(path)
 
 
@@ -45,7 +53,10 @@ def _url_key(server_url: str) -> str:
 
 
 class LocalStore:
-    def __init__(self, server_url: str, username: str, server_id: str | None = None) -> None:
+    """Raises WrongPassword if this device's data was locked with another password."""
+
+    def __init__(self, server_url: str, username: str, password: str, server_id: str | None = None,
+                 old_password: str | None = None) -> None:
         # Files are named after the server's permanent ID, not its address: the
         # server's IP can change, and the keys must still be found afterwards.
         legacy = DATA_DIR / f"{_url_key(server_url)}__{username}.json"
@@ -53,23 +64,81 @@ class LocalStore:
         if server_id and not self.path.exists() and legacy.exists():
             legacy.replace(self.path)  # data saved by an older version, under the address
         self.data = _read_json(self.path)
-        for key, default in (("keys", {}), ("sessions", {}), ("handshake_started", []),
-                             ("plaintexts", {}), ("pinned", [])):
+        header = self.data.get("vault")
+        old_plain = None
+        if header:
+            self.vault = Vault.unlock(header, password if old_password is None else old_password)
+            if old_password is not None:
+                self.data["vault"] = self.vault.lock(password)
+        else:
+            old_plain, self.data = self.data, {}  # new, or saved unencrypted by an older version
+            self.vault = Vault.create()
+            self.data["vault"] = self.vault.lock(password)
+        for key, default in (("keys", {}), ("certificates", {}), ("sessions", {}),
+                             ("handshake_started", []), ("plaintexts", {}), ("pinned", [])):
             self.data.setdefault(key, default)
+        self._private: dict[str, str] = {}       # opened private keys
+        self._sessions: dict[str, dict] = {}     # opened sessions
+        self._saved: dict[str, str] = {}         # their text as last encrypted
+        if old_plain:
+            self._import_unencrypted(old_plain)
+        if old_plain or old_password is not None:
+            self.save()
+
+    def _import_unencrypted(self, old: dict) -> None:
+        for alg, pair in old.get("keys", {}).items():
+            self.set_keys(alg, pair["public"], pair["private"])
+        self._sessions = dict(old.get("sessions", {}))
+        for msg_id, text in old.get("plaintexts", {}).items():
+            self.set_plaintext(int(msg_id), text)
+        self.data["handshake_started"] = old.get("handshake_started", [])
+        self.data["pinned"] = old.get("pinned", [])
+
+    @staticmethod
+    def set_aside(server_url: str, username: str, server_id: str | None) -> None:
+        """Keep a file that can't be opened under another name, so a new one can start."""
+        path = DATA_DIR / (f"server-{server_id}__{username}.json" if server_id
+                           else f"{_url_key(server_url)}__{username}.json")
+        path.replace(path.with_name(f"{path.stem}.locked-{int(time.time())}.json"))
 
     def save(self) -> None:
+        for key, session in self._sessions.items():
+            text = json.dumps(session)
+            if self._saved.get(key) != text:  # encrypt again only what changed
+                self.data["sessions"][key] = self.vault.seal(f"session|{key}", text)
+                self._saved[key] = text
         _write_json(self.path, self.data)
 
-    # keys ------------------------------------------------------------------
+    # keys and certificate --------------------------------------------------------
     def keys(self, algorithm: str) -> dict | None:
-        return self.data["keys"].get(algorithm)
+        pair = self.data["keys"].get(algorithm)
+        if pair is None:
+            return None
+        if algorithm not in self._private:
+            self._private[algorithm] = self.vault.open(f"private_key|{algorithm}", pair["private"])
+        return {"public": pair["public"], "private": self._private[algorithm]}
 
     def set_keys(self, algorithm: str, public: str, private: str) -> None:
-        self.data["keys"][algorithm] = {"public": public, "private": private}
+        self._private[algorithm] = private
+        self.data["keys"][algorithm] = {
+            "public": public, "private": self.vault.seal(f"private_key|{algorithm}", private)}
+        self.data["certificates"].pop(algorithm, None)  # it was for the previous key
+
+    def certificate(self, algorithm: str) -> str | None:
+        return self.data["certificates"].get(algorithm)
+
+    def set_certificate(self, algorithm: str, certificate: str) -> None:
+        self.data["certificates"][algorithm] = certificate
 
     # sessions ----------------------------------------------------------------
     def session(self, peer: str, algorithm: str) -> dict:
-        return self.data["sessions"].setdefault(f"{peer}|{algorithm}", {})
+        key = f"{peer}|{algorithm}"
+        if key not in self._sessions:
+            sealed = self.data["sessions"].get(key)
+            text = self.vault.open(f"session|{key}", sealed) if sealed else "{}"
+            self._sessions[key] = json.loads(text)
+            self._saved[key] = text
+        return self._sessions[key]
 
     def handshake_started(self, peer: str, algorithm: str) -> bool:
         return f"{peer}|{algorithm}" in self.data["handshake_started"]
@@ -91,10 +160,11 @@ class LocalStore:
 
     # plaintext cache -----------------------------------------------------------
     def plaintext(self, msg_id: int) -> str | None:
-        return self.data["plaintexts"].get(str(msg_id))
+        sealed = self.data["plaintexts"].get(str(msg_id))
+        return self.vault.open(f"message|{msg_id}", sealed) if sealed is not None else None
 
     def set_plaintext(self, msg_id: int, text: str) -> None:
-        self.data["plaintexts"][str(msg_id)] = text
+        self.data["plaintexts"][str(msg_id)] = self.vault.seal(f"message|{msg_id}", text)
 
     # preferences ---------------------------------------------------------------
     def is_pinned(self, peer: str) -> bool:

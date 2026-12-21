@@ -31,7 +31,7 @@ if __name__ == "__main__":
         db.set_admin(name, True)
         raise SystemExit(f"'{name}' is now an admin")
 
-    from . import db, discovery
+    from . import ca_service, db, discovery
     print(f"\n  Other devices connect to:  http://{local_ip()}:{args.port}")
     print(f"  Admin panel:               http://{local_ip()}:{args.port}/admin")
     if discovery.start(args.port):
@@ -40,5 +40,7 @@ if __name__ == "__main__":
         print(f"  (Find button unavailable: UDP port {discovery.DISCOVERY_PORT} is in use.)")
     if db.check_password(db.DEFAULT_ADMIN_USERNAME, db.DEFAULT_ADMIN_PASSWORD):
         print("  Default admin login:       admin / admin  (change it in the admin panel)")
+    if not ca_service.status()["ready"]:
+        print("  Certificate Authority:     NOT running. Start it with start-ca (needed for encryption).")
     print()
     uvicorn.run("backend.main:app", host=args.host, port=args.port, ws="websockets-sansio")

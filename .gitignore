@@ -230,3 +230,5 @@ data/
 .idea/
 # SealedPost backend database
 *.db
+# The CA's public certificate must reach every device (its private key is in ca/data/, ignored)
+!trust/*.pem

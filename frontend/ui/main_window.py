@@ -1,9 +1,9 @@
 """The two-panel chat window: conversation list on the left, chat on the right."""
 
-import hashlib
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
@@ -12,7 +12,10 @@ from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QLine
                                QPushButton, QScrollArea, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
+import requests
+
 import algorithms
+from ca import x509
 
 from ..api import Api, ApiError, normalize_url
 from ..connection import Connection
@@ -94,9 +97,10 @@ class NewChatDialog(QDialog):
 
 class ChatWindow(QMainWindow):
     logged_out = Signal()
+    _posted = Signal(str, str, str, object)  # result of POST /messages: client_id, peer, text, message or error
     _server_found = Signal(list)  # result of a network search after the server stopped answering
 
-    def __init__(self, api: Api, user: dict) -> None:
+    def __init__(self, api: Api, user: dict, store: LocalStore) -> None:
         super().__init__()
         self.api = api
         self.me: str = user["username"]
@@ -106,15 +110,18 @@ class ChatWindow(QMainWindow):
         self.setMinimumSize(820, 520)
 
         self.encryption = api.encryption  # set by the admin for everyone; updated live
-        self.store = LocalStore(api.base_url, self.me, api.server_id)
+        self.store = store
         self.conn = Connection(api.ws_url, self)
-        self.engine = CryptoEngine(api, self.store, self.me, self.conn.send)
+        self.engine = CryptoEngine(api, self.store, self.me)
 
         self.users: dict[str, dict] = {}          # username -> {display_name, online}
         self.convs: dict[str, dict] = {}          # peer -> {"last": msg | None, "unread": int}
         self.typing: dict[str, QTimer] = {}       # peer -> timer that clears "Typing…"
         self.current: str | None = None
-        self.pending: dict[str, tuple[str, MessageRow]] = {}  # client_id -> (text, row)
+        self.pending: dict[str, MessageRow] = {}  # client_id -> row still waiting for the server
+        self._my_posts: set[str] = set()          # client_ids sent from this window
+        self._sender = ThreadPoolExecutor(max_workers=1)  # one at a time, so messages stay in order
+        self._sender_http = requests.Session()
         self.rows: dict[int, MessageRow] = {}     # message id -> row (open chat only)
         self._last_date: date | None = None
         self._last_group: tuple[str, datetime] | None = None
@@ -130,10 +137,14 @@ class ChatWindow(QMainWindow):
         self.conn.session_ended.connect(self.on_session_ended)
         self.conn.unreachable.connect(self.look_for_server)
         self._server_found.connect(self._on_server_found)
+        self._posted.connect(self._on_posted)
         self._searching = False
         self._last_search = 0.0
 
-        self.engine.setup_identity()   # RSA key + certificate from the server's CA
+        self.engine.setup_identity()   # RSA key + certificate from the CA
+        self._renewal = QTimer(self, interval=6 * 3600 * 1000)  # renews the certificate when it is due
+        self._renewal.timeout.connect(self.engine.setup_identity)
+        self._renewal.start()
         self.refresh_all()
         self.conn.open()
 
@@ -541,16 +552,15 @@ class ChatWindow(QMainWindow):
         except CertificateError as e:
             QMessageBox.warning(self, "Certificate", f"{peer}'s certificate could not be trusted:\n\n{e}")
             return
-        key = str(cert.get("public_key", ""))
-        fingerprint = hashlib.sha256(key.encode()).hexdigest()  # display only
-        fingerprint = " ".join(fingerprint[i:i + 4] for i in range(0, 32, 4)).upper()
+        fingerprint = x509.fingerprint(cert["pem"])
+        fingerprint = " ".join(fingerprint[i:i + 4] for i in range(0, 64, 4)).upper()
         QMessageBox.information(
             self, "Certificate",
             f"<b>{peer}</b>'s certificate was checked and is signed by <b>{cert.get('issuer')}</b>.<br><br>"
             f"Serial number: {cert.get('serial')}<br>"
             f"Valid from: {str(cert.get('not_before', ''))[:16].replace('T', ' ')}<br>"
             f"Valid until: {str(cert.get('not_after', ''))[:16].replace('T', ' ')}<br>"
-            f"Key fingerprint: <tt>{fingerprint}</tt>")
+            f"SHA-256 fingerprint: <tt>{fingerprint}</tt>")
 
     def update_notice(self, start: bool) -> None:
         if not self.current:
@@ -583,16 +593,47 @@ class ChatWindow(QMainWindow):
             return
 
         client_id = uuid.uuid4().hex
-        self.conn.send({"type": "message", "to": peer, "algorithm": name,
-                        "payload": payload, "client_id": client_id})
         msg = {"sender": self.me, "recipient": peer, "algorithm": name, "payload": payload,
                "created_at": datetime.now(timezone.utc).isoformat(), "read_at": None}
         self._at_bottom = True
         row = self.add_message_row(msg, pending_text=text)
         row.set_status("pending")
-        self.pending[client_id] = (text, row)
+        self.pending[client_id] = row
+        self._my_posts.add(client_id)
         self.input.clear()
         self.show_notice(None)
+        self._sender.submit(self._post, client_id, peer, name, payload, text)
+
+    def _post(self, client_id: str, peer: str, name: str, payload: str, text: str) -> None:
+        """Runs in the background: HTTP POST the message, then report to the window."""
+        try:
+            result = self.api.send_message(peer, name, payload, client_id, session=self._sender_http)
+        except Exception as e:
+            result = e
+        try:
+            self._posted.emit(client_id, peer, text, result)
+        except RuntimeError:
+            pass  # the window was closed meanwhile
+
+    def _on_posted(self, client_id: str, peer: str, text: str, result) -> None:
+        row = self.pending.pop(client_id, None)
+        if isinstance(result, Exception):
+            if row:
+                row.set_status("failed")
+                if not self.input.text():
+                    self.input.setText(text)  # so it can be sent again
+            self.show_notice(f"Message to {self.display_name(peer)} not sent: {_err(result)}")
+            return
+        self.engine.remember_sent(result["id"], text)
+        if row:
+            row.msg_id = result["id"]
+            self.rows[result["id"]] = row
+            row.set_status("read" if result.get("read_at") else "sent")
+            row.set_tooltip(wire_tooltip(result))
+        elif peer == self.current and result["id"] not in self.rows:
+            self.add_message_row(result)
+        self.convs.setdefault(peer, {"last": None, "unread": 0})["last"] = result
+        self.rebuild_list()
 
     def _on_typing(self, _text: str) -> None:
         if self.current and time.monotonic() - self._last_typing_sent > 2.5:
@@ -640,12 +681,6 @@ class ChatWindow(QMainWindow):
         elif kind == "encryption":
             self._on_encryption(bool(ev.get("enabled")))
         elif kind == "error":
-            pending = self.pending.pop(ev.get("client_id"), None)
-            if pending:
-                text, row = pending
-                row.set_status("failed")
-                if not self.input.text():
-                    self.input.setText(text)  # so it can be sent again
             self.show_notice(ev.get("detail", "Server error"))
 
     def _on_encryption(self, enabled: bool) -> None:
@@ -693,16 +728,11 @@ class ChatWindow(QMainWindow):
         self.update_header()
 
     def _on_sent(self, ev: dict) -> None:
+        """One of my devices sent a message."""
         m = ev["message"]
-        cid = ev.get("client_id")
-        if cid in self.pending:
-            text, row = self.pending.pop(cid)
-            self.engine.remember_sent(m["id"], text)
-            row.msg_id = m["id"]
-            self.rows[m["id"]] = row
-            row.set_status("read" if m.get("read_at") else "sent")
-            row.set_tooltip(wire_tooltip(m))
-        elif m["recipient"] == self.current:
+        if ev.get("client_id") in self._my_posts:
+            return  # sent from this window: the POST's answer handles it
+        if m["recipient"] == self.current and m["id"] not in self.rows:
             self.add_message_row(m)  # sent from another device of mine
         self.convs.setdefault(m["recipient"], {"last": None, "unread": 0})["last"] = m
         self.rebuild_list()
@@ -775,11 +805,13 @@ class ChatWindow(QMainWindow):
         self.logout()
 
     def logout(self) -> None:
-        self.conn.close()
+        self.close()  # first, so messages still being sent keep their log-in
         self.api.logout()
-        self.close()
         self.logged_out.emit()
 
     def closeEvent(self, event) -> None:
+        self._renewal.stop()
         self.conn.close()
+        self._sender.shutdown(wait=True)       # finish messages that are still being sent
+        QApplication.sendPostedEvents(self)    # and save their text on this device
         super().closeEvent(event)

@@ -8,6 +8,7 @@ bash scripts/ensure_env.sh || fail
 
 if ! .venv/bin/python scripts/server_up.py; then
     echo "[SealedPost] Starting the server in its own window..."
+    chmod +x start-server.command start-ca.command
     open -a Terminal "$PWD/start-server.command"
     for _ in $(seq 30); do
         .venv/bin/python scripts/server_up.py && break

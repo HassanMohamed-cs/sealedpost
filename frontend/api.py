@@ -1,4 +1,6 @@
-"""Plain-HTTP calls to the server (visible in Wireshark)."""
+"""Plain-HTTP calls to the chat server and to the CA (visible in Wireshark)."""
+
+from urllib.parse import urlparse
 
 import requests
 
@@ -6,7 +8,9 @@ from algorithms.version import APP_VERSION
 
 
 class ApiError(Exception):
-    pass
+    def __init__(self, detail: str, status: int | None = None) -> None:
+        super().__init__(detail)
+        self.status = status  # HTTP status code, None if there was no answer
 
 
 def normalize_url(url: str) -> str:
@@ -22,17 +26,28 @@ class Api:
         self.token: str | None = None
         self.encryption = False  # the admin's switch, as reported at log-in
         self.server_id: str | None = None  # permanent ID of the server (its IP can change)
+        self._ca_port = 8001
+        self._ca_url: str | None = None    # only if the CA is on another computer
         self.session = requests.Session()
 
     @property
     def ws_url(self) -> str:
         return self.base_url.replace("http", "ws", 1) + f"/ws?token={self.token}"
 
-    def _request(self, method: str, path: str, **kwargs):
+    @property
+    def ca_url(self) -> str:
+        """The CA normally runs next to the chat server, so it moves with it."""
+        return self._ca_url or f"http://{urlparse(self.base_url).hostname}:{self._ca_port}"
+
+    def _request(self, method: str, path: str, ca: bool = False, session=None, **kwargs):
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         try:
-            r = self.session.request(method, self.base_url + path, headers=headers, timeout=6, **kwargs)
+            r = (session or self.session).request(method, (self.ca_url if ca else self.base_url) + path,
+                                                  headers=headers, timeout=6, **kwargs)
         except requests.RequestException:
+            if ca:
+                raise ApiError(f"Cannot reach the Certificate Authority at {self.ca_url}. "
+                               "Check that it is running (start-ca) on the server computer.") from None
             raise ApiError(f"Cannot reach the server at {self.base_url}. Check that it is running and "
                            "that this device is on the same network, or click Find.") from None
         if not r.ok:
@@ -42,7 +57,7 @@ class Api:
                     detail = "; ".join(f"{d['loc'][-1]}: {d['msg']}" for d in detail)
             except ValueError:
                 detail = r.text
-            raise ApiError(detail or f"HTTP {r.status_code}")
+            raise ApiError(detail or f"HTTP {r.status_code}", r.status_code)
         return r.json()
 
     # accounts -------------------------------------------------------------
@@ -57,6 +72,8 @@ class Api:
         self.token = data["token"]
         self.encryption = bool(data.get("encryption", False))
         self.server_id = data.get("server_id")
+        self._ca_port = data.get("ca_port") or 8001
+        self._ca_url = data.get("ca_url")
         return data["user"]
 
     def move_to(self, url: str) -> None:
@@ -80,12 +97,21 @@ class Api:
     def messages(self, peer: str) -> list[dict]:
         return self._request("GET", f"/messages/{peer}")
 
-    # certificate authority ---------------------------------------------------
-    def ca_certificate(self) -> dict:
-        return self._request("GET", "/ca/certificate")["certificate"]
+    def send_message(self, to: str, algorithm: str, payload: str, client_id: str, session=None) -> dict:
+        return self._request("POST", "/messages", session=session,
+                             json={"to": to, "algorithm": algorithm, "payload": payload,
+                                   "client_id": client_id})["message"]
 
-    def request_certificate(self, public_key: str) -> dict:
-        return self._request("POST", "/ca/sign", json={"public_key": public_key})["certificate"]
+    def send_handshake(self, to: str, algorithm: str, data: str) -> None:
+        self._request("POST", "/handshakes", json={"to": to, "algorithm": algorithm, "data": data})
 
-    def certificate(self, username: str) -> dict:
-        return self._request("GET", f"/certs/{username}")["certificate"]
+    # certificate authority (a separate program) --------------------------------
+    # There is deliberately no call to download the CA's own certificate: see trust.py.
+    def enroll(self, csr: str) -> str:
+        return self._request("POST", "/enroll", ca=True, json={"csr": csr})["certificate"]
+
+    def renew(self, csr: str) -> str:
+        return self._request("POST", "/renew", ca=True, json={"csr": csr})["certificate"]
+
+    def certificate(self, username: str) -> str:
+        return self._request("GET", f"/certificates/{username}", ca=True)["certificate"]

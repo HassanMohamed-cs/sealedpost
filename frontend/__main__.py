@@ -21,8 +21,8 @@ class App:
         self.login.logged_in.connect(self.on_login)
         self.login.show()
 
-    def on_login(self, api, user: dict) -> None:
-        self.chat = ChatWindow(api, user)
+    def on_login(self, api, user: dict, store) -> None:
+        self.chat = ChatWindow(api, user, store)
         self.chat.logged_out.connect(self.show_login)
         self.chat.show()
         self.login.close()

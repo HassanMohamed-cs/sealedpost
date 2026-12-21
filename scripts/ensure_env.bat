@@ -12,7 +12,7 @@ if not exist ".venv\Scripts\python.exe" (
     )
 )
 
-".venv\Scripts\python.exe" -c "import fastapi, uvicorn, websockets, PySide6, requests" >nul 2>nul
+".venv\Scripts\python.exe" -c "import fastapi, uvicorn, websockets, PySide6, requests, asn1crypto" >nul 2>nul
 if errorlevel 1 (
     echo [SealedPost] Installing the required packages. This takes a minute the first time...
     ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt

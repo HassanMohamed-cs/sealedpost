@@ -8,4 +8,4 @@ the server refuses a different one with a message saying what to update.
 Raise it whenever the app and the server must be updated together.
 """
 
-APP_VERSION = 2
+APP_VERSION = 3   # 3: X.509 certificates, separate CA, messages by HTTP POST

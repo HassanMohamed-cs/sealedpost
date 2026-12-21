@@ -1,11 +1,8 @@
 """The SealedPost scheme: AES for messages, Diffie-Hellman for the key,
 RSA signatures to authenticate the key exchange, and a CA so RSA keys can be trusted.
 
-Already written: only the building blocks in primitives.py (crypto team)
-and the CA in ca/authority.py are left to fill in.
-
 1. IDENTITY (on log-in, done by the app)
-   Each user has an RSA key pair. The CA on the server certifies the public
+   Each user has an RSA key pair. The CA (ca/, its own program) certifies the public
    key: "this key belongs to alice". Before using anyone's key, the app checks
    their certificate (ctx.peer_public_key is only set if it checks out).
 
@@ -27,7 +24,7 @@ and the CA in ca/authority.py are left to fill in.
    sent them, so nobody in the middle can swap in their own DH value.
 
 3. MESSAGES
-   payload = {"v":1, "sid":..., "from":..., "ct": AES(key, text), "tag": HMAC(...)}
+   payload = {"v":2, "sid":..., "from":..., "ct": AES(key, text), "tag": HMAC(...)}
    encrypt-then-MAC: the receiver checks the HMAC tag before decrypting.
 """
 

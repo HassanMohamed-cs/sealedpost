@@ -3,20 +3,24 @@
 The UI never calls a scheme directly: it asks this engine to encrypt,
 decrypt, check readiness, or handle a key-exchange message.
 
-Certificates: on log-in the engine gets this user's RSA key certified by the
-server's CA. Before a key exchange it fetches the other user's certificate and
-checks it with ca/authority.py; only a key from a certificate that checks out
-is handed to the scheme (ctx.peer_public_key).
+Certificates: on log-in the engine makes sure this user's RSA key has a valid
+certificate, saved on this device: it sends the CA a signing request (CSR) the
+first time, and renews the certificate before it expires. Before a key exchange
+it fetches the other user's certificate and checks it against the CA certificate
+installed in trust/. Only a key from a certificate that checks out is handed to
+the scheme (ctx.peer_public_key).
 """
 
-from typing import Callable
+import copy
+import json
 
 import algorithms
 from algorithms import Algorithm, CipherContext
-from ca import authority
+from ca import authority, x509
 
 from .api import Api, ApiError
 from .store import LocalStore
+from .trust import installed_roots
 
 
 def _err(e: Exception) -> str:
@@ -28,12 +32,11 @@ class CertificateError(Exception):
 
 
 class CryptoEngine:
-    def __init__(self, api: Api, store: LocalStore, me: str, send_ws: Callable[[dict], bool]) -> None:
+    def __init__(self, api: Api, store: LocalStore, me: str) -> None:
         self.api = api
         self.store = store
         self.me = me
-        self.send_ws = send_ws
-        self.ca_certificate: dict | None = None
+        self.roots: list[str] = []                  # CA certificates installed on this device
         self.my_certificate: dict | None = None
         self.identity_problem: str | None = None    # why I have no certificate, if so
         self._peer_certs: dict[str, dict] = {}      # verified certificates, per user
@@ -57,33 +60,68 @@ class CryptoEngine:
         return self.store.keys(alg.name)
 
     def _certify(self, alg: Algorithm) -> None:
-        self.ca_certificate = self.api.ca_certificate()
+        self.roots = installed_roots()
+        if not self.roots:
+            raise CertificateError("no CA certificate is installed on this device. Copy the file "
+                                   "sealedpost-ca-….pem from the server's trust folder into this app's "
+                                   "trust folder (or pull the latest code), then log in again.")
         keys = self.store.keys(alg.name) or self._new_keys(alg)
-        try:
-            cert = self.api.request_certificate(keys["public"])
-        except ApiError as e:
-            if "revoked" not in str(e):
-                raise
-            keys = self._new_keys(alg)  # the old key was revoked: start over with a new one
-            cert = self.api.request_certificate(keys["public"])
-        self._check(cert, self.me, keys["public"])
+        cert = self._valid_saved_certificate(alg, keys)
+        if cert is None:
+            cert = self._request_certificate(alg, keys)
         self.my_certificate = cert
 
-    def _check(self, cert: dict, subject: str, public_key: str | None = None) -> None:
-        """Raise CertificateError unless `cert` is a valid CA certificate for `subject`."""
-        if self.ca_certificate is None:
-            raise CertificateError("the CA's certificate is not available")
+    def _valid_saved_certificate(self, alg: Algorithm, keys: dict) -> dict | None:
+        """The certificate saved on this device, if it can still be used."""
+        saved = self.store.certificate(alg.name)
+        if not saved:
+            return None
         try:
-            ok = authority.verify_certificate(cert, self.ca_certificate)
-        except Exception as e:
-            raise CertificateError(f"could not check the certificate: {_err(e)}") from None
-        if not ok:
-            raise CertificateError(f"{subject}'s certificate is NOT signed by the CA, has expired, or this "
-                                   "device's date and time are wrong. Their key is not trusted.")
-        if cert.get("subject") != subject:
-            raise CertificateError(f"the certificate is for {cert.get('subject')!r}, not {subject!r}")
-        if public_key is not None and cert.get("public_key") != public_key:
+            cert = self._check(saved, self.me, keys["public"])
+        except CertificateError:
+            return None  # expired, or from a CA that is no longer installed here
+        if authority.needs_renewal(saved):
+            return None
+        try:  # was it revoked or replaced meanwhile?
+            return cert if self.api.certificate(self.me) == saved else None
+        except ApiError as e:
+            return None if e.status == 404 else cert  # CA not reachable: the saved one is still valid
+
+    def _request_certificate(self, alg: Algorithm, keys: dict) -> dict:
+        """Renew the saved certificate, or enroll if there is none for this key."""
+        csr = authority.create_csr(self.me, keys["public"], keys["private"])
+        try:
+            if self.store.certificate(alg.name):
+                try:
+                    pem = self.api.renew(csr)
+                except ApiError as e:
+                    if e.status != 404:
+                        raise
+                    pem = self.api.enroll(csr)
+            else:
+                pem = self.api.enroll(csr)
+        except ApiError as e:
+            if e.status != 409:
+                raise
+            keys = self._new_keys(alg)  # the old key was revoked: start over with a new one
+            pem = self.api.enroll(authority.create_csr(self.me, keys["public"], keys["private"]))
+        cert = self._check(pem, self.me, keys["public"])
+        self.store.set_certificate(alg.name, pem)
+        self.store.save()
+        return cert
+
+    def _check(self, pem: str, subject: str, public_key: str | None = None) -> dict:
+        """Return the certificate's fields, or raise CertificateError if it can't be trusted."""
+        if not any(authority.verify_certificate(pem, root) for root in self.roots):
+            raise CertificateError(f"{subject}'s certificate is NOT signed by a CA installed on this device, "
+                                   "has expired, or this device's date and time are wrong. "
+                                   "Their key is not trusted.")
+        cert = x509.parse_certificate(pem)
+        if cert["subject"] != subject:
+            raise CertificateError(f"the certificate is for {cert['subject']!r}, not {subject!r}")
+        if public_key is not None and json.loads(cert["public_key"]) != json.loads(public_key):
             raise CertificateError("the certificate does not match my key")
+        return cert
 
     # ---- other users' certificates ----------------------------------------------
     def peer_certificate(self, peer: str) -> dict:
@@ -93,10 +131,10 @@ class CryptoEngine:
         if self.identity_problem:
             raise CertificateError(self.identity_problem)
         try:
-            cert = self.api.certificate(peer)
+            pem = self.api.certificate(peer)
         except ApiError as e:
             raise CertificateError(_err(e)) from None
-        self._check(cert, peer)
+        cert = self._check(pem, peer)
         self._peer_certs[peer] = cert
         self._peer_problems.pop(peer, None)
         return cert
@@ -121,7 +159,7 @@ class CryptoEngine:
                 self._peer_problems[peer] = _err(e)
 
         def send_handshake(data: str) -> None:
-            self.send_ws({"type": "handshake", "to": peer, "algorithm": alg.name, "data": str(data)})
+            self.api.send_handshake(peer, alg.name, str(data))
 
         return CipherContext(
             me=self.me,
@@ -142,7 +180,10 @@ class CryptoEngine:
         if not alg.implemented:
             return f"{name} is not ready yet (the crypto functions are not filled in)"
         if alg.uses_certificate and self.identity_problem:
-            return self.identity_problem
+            if start:  # the user is sending: maybe the CA is available by now
+                self.setup_identity()
+            if self.identity_problem:
+                return self.identity_problem
         if not alg.uses_handshake:
             return None
         try:
@@ -181,7 +222,10 @@ class CryptoEngine:
 
     def decrypt(self, msg: dict, save: bool = True) -> tuple[str, bool]:
         """Return (text, ok). ok=False means `text` is an error description."""
-        cached = self.store.plaintext(msg["id"])
+        try:
+            cached = self.store.plaintext(msg["id"])
+        except Exception:
+            cached = None  # the saved copy was damaged: decrypt the message again
         if cached is not None:
             return cached, True
         alg = algorithms.get(msg["algorithm"])
@@ -213,12 +257,15 @@ class CryptoEngine:
         peer = hs["sender"]
         self._peer_certs.pop(peer, None)  # always re-check the sender's certificate
         ctx = self.context(peer, alg, with_peer_key=True)
+        before = copy.deepcopy(ctx.session)
         if alg.uses_certificate and not ctx.peer_public_key:
             return (f"Refused a key exchange from {peer}: "
                     f"{self._peer_problems.get(peer, self.identity_problem or 'no certificate')}")
         try:
             alg.on_handshake(ctx, hs["data"])
         except Exception as e:
+            ctx.session.clear()
+            ctx.session.update(before)  # keep the previous session if this exchange failed
             return f"Key exchange with {peer} failed: {_err(e)}"
         finally:
             self.store.save()
