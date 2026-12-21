@@ -238,6 +238,20 @@ def set_setting(key: str, value: str) -> None:
     _execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
 
 
+def server_id() -> str:
+    """A permanent ID for this server (made once, kept in the database).
+
+    The server's IP address can change (DHCP); this ID doesn't, so apps can
+    recognise the same server at a new address and keep their keys for it.
+    """
+    value = get_setting("server_id")
+    if not value:
+        import secrets
+        value = secrets.token_hex(8)
+        set_setting("server_id", value)
+    return value
+
+
 def encryption_enabled() -> bool:
     """The admin's on/off switch for end-to-end encryption (off on a new database)."""
     return get_setting("encryption_enabled", "0") == "1"

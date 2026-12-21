@@ -40,10 +40,18 @@ def save_settings(**values) -> None:
     _write_json(SETTINGS_PATH, data)
 
 
+def _url_key(server_url: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "_", urlparse(server_url).netloc or server_url)
+
+
 class LocalStore:
-    def __init__(self, server_url: str, username: str) -> None:
-        host = re.sub(r"[^A-Za-z0-9]+", "_", urlparse(server_url).netloc or server_url)
-        self.path = DATA_DIR / f"{host}__{username}.json"
+    def __init__(self, server_url: str, username: str, server_id: str | None = None) -> None:
+        # Files are named after the server's permanent ID, not its address: the
+        # server's IP can change, and the keys must still be found afterwards.
+        legacy = DATA_DIR / f"{_url_key(server_url)}__{username}.json"
+        self.path = DATA_DIR / f"server-{server_id}__{username}.json" if server_id else legacy
+        if server_id and not self.path.exists() and legacy.exists():
+            legacy.replace(self.path)  # data saved by an older version, under the address
         self.data = _read_json(self.path)
         for key, default in (("keys", {}), ("sessions", {}), ("handshake_started", []),
                              ("plaintexts", {}), ("pinned", [])):

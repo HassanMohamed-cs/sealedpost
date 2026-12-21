@@ -166,6 +166,8 @@ class LoginWindow(QWidget):
                 self._note("No server found on this network. Check that the server is running and that "
                            "both devices are on the same Wi-Fi, or type its address (the server window shows it).")
             return
+        known = load_settings().get("server_id")
+        servers = sorted(servers, key=lambda s: s.get("server_id") != known)  # our usual server first
         url = servers[0]["url"]
         self.server.setText(url)
         more = f" ({len(servers)} servers found, using the first.)" if len(servers) > 1 else ""
@@ -231,6 +233,6 @@ class LoginWindow(QWidget):
             QApplication.restoreOverrideCursor()
             self.primary.setEnabled(True)
 
-        save_settings(server=api.base_url, username=username)
+        save_settings(server=api.base_url, username=username, server_id=api.server_id)
         self.password.clear()
         self.logged_in.emit(api, user)

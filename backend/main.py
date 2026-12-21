@@ -168,7 +168,7 @@ manager = ConnectionManager()
 
 @app.get("/version")
 def version():
-    return {"app": "SealedPost", "app_version": APP_VERSION}
+    return {"app": "SealedPost", "app_version": APP_VERSION, "server_id": db.server_id()}
 
 
 @app.post("/register")
@@ -194,6 +194,7 @@ def login(body: LoginBody):
         "user": {"username": username, "display_name": user["display_name"],
                  "is_admin": bool(user["is_admin"])},
         "encryption": db.encryption_enabled(),
+        "server_id": db.server_id(),
     }
 
 

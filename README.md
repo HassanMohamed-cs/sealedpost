@@ -23,7 +23,7 @@ Mac: run `chmod +x *.command` once.
 
 ## Other devices
 1. Start the server on one computer. On Windows, double-click `allow-network.bat` once so the firewall lets other devices in.
-2. On each device, open the app: it finds the server on the same Wi-Fi by itself (or click **Find**, or type the address the server window shows).
+2. On each device, open the app and type the address the server window shows, or click **Find** to fill it in. The server's IP doesn't need to be fixed: if it changes, the apps find the server again and keep their keys.
 3. **Sign up** on any device. Every device and the server must run the same version: an out-of-date app is told to pull the latest code.
 
 ## Admin panel

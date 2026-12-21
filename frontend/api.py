@@ -21,6 +21,7 @@ class Api:
         self.base_url = normalize_url(base_url)
         self.token: str | None = None
         self.encryption = False  # the admin's switch, as reported at log-in
+        self.server_id: str | None = None  # permanent ID of the server (its IP can change)
         self.session = requests.Session()
 
     @property
@@ -55,7 +56,12 @@ class Api:
                                                      "app_version": APP_VERSION})
         self.token = data["token"]
         self.encryption = bool(data.get("encryption", False))
+        self.server_id = data.get("server_id")
         return data["user"]
+
+    def move_to(self, url: str) -> None:
+        """The same server is now at a different address (its IP changed)."""
+        self.base_url = normalize_url(url)
 
     def logout(self) -> None:
         try:

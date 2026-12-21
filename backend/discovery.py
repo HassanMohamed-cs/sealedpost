@@ -7,7 +7,6 @@ Like everything else in SealedPost it is plain text, visible in Wireshark.
 """
 
 import json
-import secrets
 import socket
 import threading
 
@@ -15,7 +14,6 @@ from algorithms.version import APP_VERSION
 
 DISCOVERY_PORT = 8000          # UDP; the chat server itself uses TCP
 REQUEST = b"SEALEDPOST_DISCOVER"
-SERVER_ID = secrets.token_hex(4)   # lets the app tell one server reached two ways apart
 
 
 def _address_for(peer_ip: str) -> str:
@@ -28,7 +26,7 @@ def _address_for(peer_ip: str) -> str:
         return "127.0.0.1"
 
 
-def _serve(sock: socket.socket, http_port: int) -> None:
+def _serve(sock: socket.socket, http_port: int, server_id: str) -> None:
     while True:
         try:
             data, (peer_ip, peer_port) = sock.recvfrom(256)
@@ -37,7 +35,7 @@ def _serve(sock: socket.socket, http_port: int) -> None:
         if data.strip() != REQUEST:
             continue
         reply = {"app": "SealedPost", "url": f"http://{_address_for(peer_ip)}:{http_port}",
-                 "app_version": APP_VERSION, "server_id": SERVER_ID}
+                 "app_version": APP_VERSION, "server_id": server_id}
         try:
             sock.sendto(json.dumps(reply).encode(), (peer_ip, peer_port))
         except OSError:
@@ -52,5 +50,7 @@ def start(http_port: int) -> bool:
     except OSError:
         sock.close()
         return False
-    threading.Thread(target=_serve, args=(sock, http_port), daemon=True, name="discovery").start()
+    from . import db
+    threading.Thread(target=_serve, args=(sock, http_port, db.server_id()),
+                     daemon=True, name="discovery").start()
     return True

@@ -16,6 +16,7 @@ class Connection(QObject):
     event = Signal(dict)          # every JSON message from the server
     status_changed = Signal(bool) # True = connected
     session_ended = Signal()      # the server says our login is no longer valid
+    unreachable = Signal()        # lost the server or can't reach it (maybe its IP changed)
 
     def __init__(self, url: str, parent=None) -> None:
         super().__init__(parent)
@@ -44,6 +45,12 @@ class Connection(QObject):
         self.ws.sendTextMessage(json.dumps(data, ensure_ascii=False))
         return True
 
+    def retry_now(self) -> None:
+        self._retry.stop()
+        if not self._closing and not self.connected:
+            self.ws.abort()
+            self.open()
+
     def _on_connected(self) -> None:
         self.connected = True
         self.status_changed.emit(True)
@@ -59,6 +66,7 @@ class Connection(QObject):
             self.session_ended.emit()
             return
         if not self._closing:
+            self.unreachable.emit()  # the app then checks whether the server moved to a new address
             self._retry.start()
 
     def _on_text(self, text: str) -> None:

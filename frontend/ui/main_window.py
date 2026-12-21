@@ -1,6 +1,7 @@
 """The two-panel chat window: conversation list on the left, chat on the right."""
 
 import hashlib
+import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -13,10 +14,11 @@ from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QLine
 
 import algorithms
 
-from ..api import Api, ApiError
+from ..api import Api, ApiError, normalize_url
 from ..connection import Connection
+from ..discovery import find_servers
 from ..engine import CertificateError, CryptoEngine
-from ..store import LocalStore
+from ..store import LocalStore, save_settings
 from . import icons
 from .widgets import (Avatar, ConversationItem, DateSeparator, ElidedLabel, MessageRow,
                       date_label, list_time, parse_time, restyle, round_button)
@@ -92,6 +94,7 @@ class NewChatDialog(QDialog):
 
 class ChatWindow(QMainWindow):
     logged_out = Signal()
+    _server_found = Signal(list)  # result of a network search after the server stopped answering
 
     def __init__(self, api: Api, user: dict) -> None:
         super().__init__()
@@ -103,7 +106,7 @@ class ChatWindow(QMainWindow):
         self.setMinimumSize(820, 520)
 
         self.encryption = api.encryption  # set by the admin for everyone; updated live
-        self.store = LocalStore(api.base_url, self.me)
+        self.store = LocalStore(api.base_url, self.me, api.server_id)
         self.conn = Connection(api.ws_url, self)
         self.engine = CryptoEngine(api, self.store, self.me, self.conn.send)
 
@@ -125,6 +128,10 @@ class ChatWindow(QMainWindow):
         self.conn.event.connect(self.on_event)
         self.conn.status_changed.connect(self.on_connection)
         self.conn.session_ended.connect(self.on_session_ended)
+        self.conn.unreachable.connect(self.look_for_server)
+        self._server_found.connect(self._on_server_found)
+        self._searching = False
+        self._last_search = 0.0
 
         self.engine.setup_identity()   # RSA key + certificate from the server's CA
         self.refresh_all()
@@ -728,6 +735,25 @@ class ChatWindow(QMainWindow):
         if refresh:
             self.rebuild_list()
             self.update_header()
+
+    def look_for_server(self) -> None:
+        """The server stopped answering: it may have a new IP address. Search the network."""
+        if self._searching or not self.api.server_id or time.time() - self._last_search < 8:
+            return
+        self._searching = True
+        self._last_search = time.time()
+        threading.Thread(target=lambda: self._server_found.emit(find_servers()), daemon=True).start()
+
+    def _on_server_found(self, servers: list) -> None:
+        self._searching = False
+        for s in servers:
+            if s.get("server_id") == self.api.server_id and normalize_url(s["url"]) != self.api.base_url:
+                self.api.move_to(s["url"])
+                self.conn.url = self.api.ws_url
+                save_settings(server=self.api.base_url)
+                self.me_status.setText(f"Server moved to {self.api.base_url}, reconnecting…")
+                self.conn.retry_now()
+                return
 
     def on_connection(self, connected: bool) -> None:
         self.me_status.setText("Online" if connected else "Reconnecting…")
