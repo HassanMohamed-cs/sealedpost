@@ -328,6 +328,7 @@ class ChatWindow(QMainWindow):
     def refresh_users(self) -> None:
         try:
             self.users = {u["username"]: u for u in self.api.users()}
+            self.engine.check_accounts(list(self.users.values()))
         except ApiError as e:
             self.me_status.setText(str(e))
 
@@ -711,6 +712,7 @@ class ChatWindow(QMainWindow):
                                                                if enabled else "OFF: new messages are sent as plaintext."))
 
     def _on_user_deleted(self, username: str) -> None:
+        self.engine.forget_peer(username)
         self.users.pop(username, None)
         self.convs.pop(username, None)
         if self.store.is_pinned(username):

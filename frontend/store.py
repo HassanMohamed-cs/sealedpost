@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -53,10 +54,15 @@ def _url_key(server_url: str) -> str:
 
 
 class LocalStore:
-    """Raises WrongPassword if this device's data was locked with another password."""
+    """Raises WrongPassword if this device's data was locked with another password.
+
+    account (when the account was created) tells an account from a deleted one with
+    the same username, whose data is set aside instead of being opened.
+    """
 
     def __init__(self, server_url: str, username: str, password: str, server_id: str | None = None,
-                 old_password: str | None = None) -> None:
+                 old_password: str | None = None, account: str | None = None,
+                 just_signed_up: bool = False) -> None:
         # Files are named after the server's permanent ID, not its address: the
         # server's IP can change, and the keys must still be found afterwards.
         legacy = DATA_DIR / f"{_url_key(server_url)}__{username}.json"
@@ -64,10 +70,18 @@ class LocalStore:
         if server_id and not self.path.exists() and legacy.exists():
             legacy.replace(self.path)  # data saved by an older version, under the address
         self.data = _read_json(self.path)
-        header = self.data.get("vault")
+        saved_for = self.data.get("account")  # missing in files from older versions
+        if self.data and account and (saved_for != account if saved_for else just_signed_up):
+            self._start_over(server_url, username, server_id)
         old_plain = None
-        if header:
-            self.vault = Vault.unlock(header, password if old_password is None else old_password)
+        if self.data.get("vault"):
+            try:
+                self.vault = Vault.unlock(self.data["vault"], password if old_password is None else old_password)
+            except WrongPassword:
+                if saved_for or not account or not self._older_than(account):
+                    raise
+                self._start_over(server_url, username, server_id)
+        if self.data.get("vault"):
             if old_password is not None:
                 self.data["vault"] = self.vault.lock(password)
         else:
@@ -75,15 +89,26 @@ class LocalStore:
             self.vault = Vault.create()
             self.data["vault"] = self.vault.lock(password)
         for key, default in (("keys", {}), ("certificates", {}), ("sessions", {}),
-                             ("handshake_started", []), ("plaintexts", {}), ("pinned", [])):
+                             ("handshake_started", []), ("plaintexts", {}), ("pinned", []), ("peers", {})):
             self.data.setdefault(key, default)
         self._private: dict[str, str] = {}       # opened private keys
         self._sessions: dict[str, dict] = {}     # opened sessions
         self._saved: dict[str, str] = {}         # their text as last encrypted
         if old_plain:
             self._import_unencrypted(old_plain)
-        if old_plain or old_password is not None:
+        tagged = self.data.get("account") == account
+        if account:
+            self.data["account"] = account
+        if old_plain or old_password is not None or not tagged:
             self.save()
+
+    def _start_over(self, server_url: str, username: str, server_id: str | None) -> None:
+        self.set_aside(server_url, username, server_id)
+        self.data = {}
+
+    def _older_than(self, account: str) -> bool:
+        """Was this file last written before the account was even created?"""
+        return self.path.stat().st_mtime < datetime.fromisoformat(account).timestamp()
 
     def _import_unencrypted(self, old: dict) -> None:
         for alg, pair in old.get("keys", {}).items():
@@ -157,6 +182,13 @@ class LocalStore:
         session.pop("current", None)
         session.pop("pending", None)
         self.mark_handshake_started(peer, algorithm, False)
+
+    def peer_account_changed(self, peer: str, account: str) -> bool:
+        """Remember which account `peer` is. True if it isn't the one we knew."""
+        if self.data["peers"].get(peer) == account:
+            return False
+        self.data["peers"][peer] = account
+        return True
 
     # plaintext cache -----------------------------------------------------------
     def plaintext(self, msg_id: int) -> str | None:

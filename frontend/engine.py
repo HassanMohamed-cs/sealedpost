@@ -147,6 +147,13 @@ class CryptoEngine:
                 self.store.restart_session(peer, alg.name)
         self.store.save()
 
+    def check_accounts(self, users: list[dict]) -> None:
+        """A deleted and recreated user has new keys: don't use the old account's session."""
+        changed = [u["username"] for u in users if u.get("account")
+                   and self.store.peer_account_changed(u["username"], u["account"])]
+        for peer in changed:
+            self.forget_peer(peer)
+
     # ---- context ------------------------------------------------------------
     def context(self, peer: str, alg: Algorithm, sender: str | None = None,
                 with_peer_key: bool = False) -> CipherContext:

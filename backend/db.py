@@ -124,7 +124,7 @@ def check_password(username: str, password: str) -> bool:
 
 
 def list_users() -> list[sqlite3.Row]:
-    return _query("SELECT username, display_name FROM users WHERE disabled = 0 "
+    return _query("SELECT username, display_name, created_at FROM users WHERE disabled = 0 "
                   "ORDER BY display_name COLLATE NOCASE")
 
 

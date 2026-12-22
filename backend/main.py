@@ -205,7 +205,8 @@ def login(body: LoginBody):
     return {
         "token": db.create_session(username),
         "user": {"username": username, "display_name": user["display_name"],
-                 "is_admin": bool(user["is_admin"])},
+                 "is_admin": bool(user["is_admin"]),
+                 "account": user["created_at"]},  # tells a recreated account from the deleted one
         "encryption": db.encryption_enabled(),
         "server_id": db.server_id(),
         **ca_service.address_for_apps(),
@@ -228,7 +229,7 @@ def logout(authorization: str = Header(default=""), me: str = Depends(current_us
 def users(me: str = Depends(current_user)):
     return [
         {"username": u["username"], "display_name": u["display_name"],
-         "online": manager.is_online(u["username"])}
+         "online": manager.is_online(u["username"]), "account": u["created_at"]}
         for u in db.list_users() if u["username"] != me
     ]
 
@@ -302,7 +303,8 @@ def ca_error(_request, e: CAError):
 
 @app.get("/admin", include_in_schema=False)
 def admin_page():
-    return FileResponse(ADMIN_PAGE)
+    # no-cache: browsers check for a newer page after an update
+    return FileResponse(ADMIN_PAGE, headers={"Cache-Control": "no-cache"})
 
 
 def _target(username: str, me: str, allow_self: bool = True) -> str:

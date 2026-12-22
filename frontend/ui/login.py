@@ -234,7 +234,7 @@ class LoginWindow(QWidget):
             QApplication.restoreOverrideCursor()
             self.primary.setEnabled(True)
 
-        store = self._open_store(api, username, password)
+        store = self._open_store(api, username, password, user.get("account"))
         if store is None:
             api.logout()
             return
@@ -242,12 +242,13 @@ class LoginWindow(QWidget):
         self.password.clear()
         self.logged_in.emit(api, user, store)
 
-    def _open_store(self, api: Api, username: str, password: str) -> LocalStore | None:
+    def _open_store(self, api: Api, username: str, password: str, account: str | None) -> LocalStore | None:
         """Unlock this user's data on this device. None if the user cancelled."""
         old = None
         while True:
             try:
-                return LocalStore(api.base_url, username, password, api.server_id, old_password=old)
+                return LocalStore(api.base_url, username, password, api.server_id, old_password=old,
+                                  account=account, just_signed_up=self.signup_mode)
             except WrongPassword:
                 pass
             old, ok = QInputDialog.getText(

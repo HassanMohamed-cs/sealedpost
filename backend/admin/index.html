@@ -522,6 +522,11 @@ function toggleMenu(btn, u, self) {
   }
   const menu = h("div", { class: "menu", onclick: (e) => e.stopPropagation() }, items);
   btn.parentElement.append(menu);
+  if (menu.getBoundingClientRect().bottom > innerHeight - 8) {  // no room below: open upwards
+    menu.style.top = "auto";
+    menu.style.bottom = "44px";
+  }
+  if (menu.getBoundingClientRect().top < 0) menu.scrollIntoView({ block: "nearest" });
   btn.classList.add("open");
   openMenu = { btn, menu };
 }
