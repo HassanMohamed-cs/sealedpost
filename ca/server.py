@@ -24,14 +24,22 @@ CHAT_SERVER = os.environ.get("SEALEDPOST_SERVER_URL", "http://127.0.0.1:8000")
 app = FastAPI(title="SealedPost Certificate Authority")
 
 
-def ensure_ca() -> tuple[str, str]:
+class CAKeyMissing(Exception):
+    """Devices already trust a CA, but this computer doesn't have its private key."""
+
+
+def ensure_ca(new_ca: bool = False) -> tuple[str, str]:
     """Return (certificate, private key), creating the CA the first time.
 
     The certificate is also written to trust/, the folder every device needs a
-    copy of before it can check anyone's certificate.
+    copy of before it can check anyone's certificate. If trust/ already holds a
+    CA, a second one is only created on purpose (new_ca): no device would trust it.
     """
     ca = store.get_ca()
     if ca is None:
+        existing = sorted(p.name for p in store.TRUST_DIR.glob("*.pem"))
+        if existing and not new_ca:
+            raise CAKeyMissing(", ".join(existing))
         ca = authority.create_ca()
         store.save_ca(*ca)
     path = store.TRUST_DIR / f"sealedpost-ca-{x509.fingerprint(ca[0])[:8]}.pem"
