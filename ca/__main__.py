@@ -1,5 +1,3 @@
-"""Start the Certificate Authority:  python -m ca  [--port 8001] [--server http://127.0.0.1:8000]"""
-
 import argparse
 import os
 import sys
@@ -16,6 +14,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     os.environ["SEALEDPOST_SERVER_URL"] = args.server.rstrip("/")
 
+    # server.py reads the address above when it is imported
     from . import server, store, x509
     store.admin_token()
     try:

@@ -1,12 +1,3 @@
-"""The CA's own storage (ca/data/), separate from the chat server's database.
-
-* ca.db         the CA's private key and every certificate it issued
-* admin_token   lets the chat server's admin panel list and revoke certificates
-
-ca/data/ is excluded from git and never leaves this computer. The only thing
-the CA gives out in advance is its certificate, written to trust/ (public).
-"""
-
 import secrets
 import sqlite3
 import threading
@@ -25,17 +16,17 @@ _conn.row_factory = sqlite3.Row
 _conn.executescript("""
 CREATE TABLE IF NOT EXISTS ca (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
-    certificate TEXT NOT NULL,          -- X.509, PEM
-    private_key TEXT NOT NULL           -- never leaves this computer
+    certificate TEXT NOT NULL,
+    private_key TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS certificates (
     serial      INTEGER PRIMARY KEY AUTOINCREMENT,
     username    TEXT NOT NULL,
     public_key  TEXT NOT NULL,
-    certificate TEXT,                   -- PEM, NULL while being issued
+    certificate TEXT,
     issued_at   TEXT NOT NULL,
     expires_at  TEXT,
-    status      TEXT NOT NULL DEFAULT 'issuing'   -- issuing | active | replaced | revoked
+    status      TEXT NOT NULL DEFAULT 'issuing'
 );
 CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(username);
 """)
@@ -78,7 +69,6 @@ def discard_serial(serial: int) -> None:
 
 
 def activate(serial: int, username: str, certificate: str, expires_at: str) -> None:
-    """Save an issued certificate; the user's previous one becomes 'replaced'."""
     with _lock:
         _conn.execute("UPDATE certificates SET status = 'replaced' WHERE username = ? AND status = 'active'",
                       (username,))
@@ -104,7 +94,6 @@ def all_certificates() -> list[dict]:
 
 
 def revoke(serial: int) -> str | None:
-    """Revoke an active certificate; return its owner, or None if there is none."""
     rows = _rows("SELECT username FROM certificates WHERE serial = ? AND status = 'active'", (serial,))
     if not rows:
         return None

@@ -1,24 +1,3 @@
-"""The Certificate Authority's rules: create the CA, check requests, issue, verify.
-
-A certificate says "this RSA public key belongs to <username>". The CA signs
-it, and every app checks that signature before using someone's key. A fake key
-has no valid CA signature, so the app refuses it.
-
-WHO CALLS WHAT
---------------
-* create_ca()           the CA program, once, the first time it starts
-* create_csr()          the app: ask for a certificate for its own key
-* check_csr()           the CA: is this request genuine?
-* issue_certificate()   the CA: sign a certificate for an accepted request
-* verify_certificate()  every app, before trusting another user's key
-
-Certificates are X.509 v3 and requests are PKCS#10, both as PEM text. Their
-encoding is in ca/x509.py. All signatures use the team's own RSA and SHA-256.
-
-Private keys never travel: a request carries only the public key, plus a
-signature proving that the sender holds the private one.
-"""
-
 import json
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -28,19 +7,16 @@ from algorithms import primitives
 from . import x509
 
 CA_NAME = "SealedPost CA"
-CA_VALIDITY_DAYS = 3650      # the CA's own certificate
-USER_VALIDITY_DAYS = 365     # user certificates
-RENEW_WINDOW_DAYS = 30       # a certificate is renewed from 30 days before it expires
+CA_VALIDITY_DAYS = 3650
+USER_VALIDITY_DAYS = 365
+RENEW_WINDOW_DAYS = 30
 MIN_KEY_BITS = 2048
-
-# Devices' clocks are never exactly in sync with the CA's. Without some slack,
-# a device whose clock is even 1 second behind sees a certificate that was just
-# issued as "not valid yet" and rejects it.
+# device clocks are never exactly in sync
 CLOCK_SKEW = timedelta(minutes=10)
 
 
 class RequestRefused(ValueError):
-    """A signing request that the CA does not accept."""
+    pass
 
 
 def now() -> datetime:
@@ -52,10 +28,6 @@ def parse(text: str) -> datetime:
 
 
 def create_ca() -> tuple[str, str]:
-    """Create the CA. Return (ca_certificate as PEM, ca_private_key).
-
-    The certificate is self-signed: subject and issuer are both the CA.
-    """
     ca_public, ca_private = primitives.rsa_generate_keypair()
     start = now()
     certificate = x509.build_certificate(
@@ -66,12 +38,10 @@ def create_ca() -> tuple[str, str]:
 
 
 def create_csr(username: str, public_key: str, private_key: str) -> str:
-    """The app's request for a certificate: its identity and public key, self-signed."""
     return x509.build_csr(username, public_key, private_key)
 
 
 def check_csr(csr: str, username: str) -> str:
-    """Check a request from the logged-in `username`; return the public key to certify."""
     try:
         subject, public_key, signed, signature = x509.parse_csr(csr)
         numbers = json.loads(public_key)
@@ -89,7 +59,6 @@ def check_csr(csr: str, username: str) -> str:
 
 def issue_certificate(username: str, public_key: str, serial: int,
                       ca_certificate: str, ca_private_key: str) -> str:
-    """Issue a certificate for a request that check_csr accepted. Returns PEM."""
     ca = x509.parse_certificate(ca_certificate)
     start = now()
     return x509.build_certificate(
@@ -111,7 +80,6 @@ def needs_renewal(certificate: str) -> bool:
 
 
 def is_root(certificate: str) -> bool:
-    """Is this a genuine, in-date, self-signed CA certificate?"""
     try:
         ca = x509.parse_certificate(certificate)
         return (ca["is_ca"] and ca["subject"] == ca["issuer"] and _in_date(ca)
@@ -121,12 +89,6 @@ def is_root(certificate: str) -> bool:
 
 
 def verify_certificate(certificate: str, ca_certificate: str) -> bool:
-    """Is this a genuine user certificate from our CA that is valid right now?
-
-    `ca_certificate` must be the copy installed on this device, never one that
-    was just downloaded. The caller checks separately that the subject is the
-    user it wants to talk to.
-    """
     try:
         cert, ca = x509.parse_certificate(certificate), x509.parse_certificate(ca_certificate)
         if not ca["is_ca"] or not _in_date(ca):

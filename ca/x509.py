@@ -1,13 +1,3 @@
-"""X.509 certificates and PKCS#10 signing requests: encoding and parsing only.
-
-The library asn1crypto turns fields into the standard DER bytes and back. It
-does no cryptography. Every signature here is made and checked by the team's
-own RSA and SHA-256 (crypto/), through algorithms/primitives.py.
-
-Certificates and requests travel as PEM text ("-----BEGIN CERTIFICATE-----"),
-so standard tools can read them too:  openssl x509 -in file.pem -text
-"""
-
 import json
 from datetime import datetime
 
@@ -16,17 +6,14 @@ from asn1crypto import algos, core, csr, keys, pem, x509
 from algorithms import primitives
 from crypto.sha256 import sha256
 
-SIGNATURE_ALGORITHM = "sha256_rsa"  # RSA PKCS#1 v1.5 with SHA-256
+SIGNATURE_ALGORITHM = "sha256_rsa"
 
-
-# ---------------------------------------------------------------- helpers
 
 def _name(common_name: str) -> x509.Name:
     return x509.Name.build({"organization_name": "SealedPost", "common_name": common_name})
 
 
 def _public_key_info(public_key: str) -> keys.PublicKeyInfo:
-    """The app's key text ({"n":..., "e":...}) as a standard SubjectPublicKeyInfo."""
     numbers = json.loads(public_key)
     return keys.PublicKeyInfo.wrap(
         keys.RSAPublicKey({"modulus": numbers["n"], "public_exponent": numbers["e"]}), "rsa")
@@ -40,7 +27,6 @@ def _public_key_text(info: keys.PublicKeyInfo) -> str:
 
 
 def key_id(public_key: str) -> bytes:
-    """Short identifier of a key: the first 20 bytes of its SHA-256 (RFC 7093)."""
     return sha256(_public_key_info(public_key)["public_key"].contents[1:])[:20]
 
 
@@ -56,7 +42,6 @@ def _from_pem(kind: str, text: str) -> bytes:
 
 
 def fingerprint(cert_pem: str) -> str:
-    """SHA-256 of the DER certificate, as shown by openssl and browsers."""
     return sha256(_from_pem("CERTIFICATE", cert_pem)).hex()
 
 
@@ -64,12 +49,9 @@ def _algorithm() -> algos.SignedDigestAlgorithm:
     return algos.SignedDigestAlgorithm({"algorithm": SIGNATURE_ALGORITHM, "parameters": core.Null()})
 
 
-# ---------------------------------------------------------------- certificates
-
 def build_certificate(*, serial: int, subject: str, public_key: str, issuer: str,
                       not_before: datetime, not_after: datetime, is_ca: bool,
                       issuer_public_key: str, issuer_private_key: str) -> str:
-    """Encode an X.509 v3 certificate, sign it with the issuer's RSA key, return PEM."""
     usage = {"key_cert_sign", "crl_sign"} if is_ca else {"digital_signature"}
     tbs = x509.TbsCertificate({
         "version": "v3",
@@ -95,10 +77,6 @@ def build_certificate(*, serial: int, subject: str, public_key: str, issuer: str
 
 
 def parse_certificate(cert_pem: str) -> dict:
-    """The fields the app needs. Raises ValueError if the text is not a certificate.
-
-    "signed" and "signature" are the exact bytes to check with the issuer's key.
-    """
     cert = x509.Certificate.load(_from_pem("CERTIFICATE", cert_pem), strict=True)
     tbs = cert["tbs_certificate"]
     if cert["signature_algorithm"]["algorithm"].native != SIGNATURE_ALGORITHM \
@@ -127,10 +105,7 @@ def parse_certificate(cert_pem: str) -> dict:
     }
 
 
-# ---------------------------------------------------------------- signing requests (CSR)
-
 def build_csr(subject: str, public_key: str, private_key: str) -> str:
-    """A PKCS#10 request for `subject`'s key, signed with the matching private key."""
     info = csr.CertificationRequestInfo({
         "version": "v1", "subject": _name(subject),
         "subject_pk_info": _public_key_info(public_key), "attributes": [],
@@ -143,7 +118,6 @@ def build_csr(subject: str, public_key: str, private_key: str) -> str:
 
 
 def parse_csr(csr_pem: str) -> tuple[str, str, bytes, bytes]:
-    """Return (subject, public_key, signed bytes, signature)."""
     request = csr.CertificationRequest.load(_from_pem("CERTIFICATE REQUEST", csr_pem), strict=True)
     if request["signature_algorithm"]["algorithm"].native != SIGNATURE_ALGORITHM:
         raise ValueError("unexpected signature algorithm")

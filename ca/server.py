@@ -1,15 +1,3 @@
-"""The Certificate Authority's HTTP API. Runs as its own program:  python -m ca
-
-    GET  /status                      is the CA running, and its fingerprint
-    POST /enroll   {"csr": PEM}       first certificate for a key
-    POST /renew    {"csr": PEM}       new certificate for a key whose old one expired
-    GET  /certificates/{username}     a user's current certificate
-    /admin/...                        list and revoke, for the chat server's admin panel
-
-Enrolling needs the user's log-in token. The CA asks the chat server who the
-token belongs to, and only certifies that identity.
-"""
-
 import hmac
 import os
 
@@ -25,16 +13,10 @@ app = FastAPI(title="SealedPost Certificate Authority")
 
 
 class CAKeyMissing(Exception):
-    """Devices already trust a CA, but this computer doesn't have its private key."""
+    pass
 
 
 def ensure_ca() -> tuple[str, str]:
-    """Return (certificate, private key), creating the CA the first time.
-
-    The certificate is also written to trust/, the folder every device needs a
-    copy of before it can check anyone's certificate. If trust/ already holds a
-    CA, a second one is never created: no device would trust it.
-    """
     ca = store.get_ca()
     if ca is None:
         existing = sorted(p.name for p in store.TRUST_DIR.glob("*.pem"))
@@ -54,7 +36,6 @@ class CsrBody(BaseModel):
 
 
 def requester(authorization: str = Header(default="")) -> str:
-    """The user this request comes from, as confirmed by the chat server."""
     if not authorization:
         raise HTTPException(401, "Not logged in")
     try:
@@ -103,7 +84,7 @@ def enroll(body: CsrBody, response: Response, me: str = Depends(requester)):
     public_key = _accept(body.csr, me)
     current = store.active(me)
     if current and current["public_key"] == public_key and not authority.is_expired(current["certificate"]):
-        response.status_code = 200  # already certified: return the same certificate
+        response.status_code = 200
         return {"certificate": current["certificate"]}
     return {"certificate": _issue(me, public_key)}
 
@@ -115,7 +96,7 @@ def renew(body: CsrBody, response: Response, me: str = Depends(requester)):
     if not current or current["public_key"] != public_key:
         raise HTTPException(404, "There is no certificate for this key to renew. Enroll instead.")
     if not authority.needs_renewal(current["certificate"]):
-        response.status_code = 200  # too early: the current one is still good
+        response.status_code = 200
         return {"certificate": current["certificate"]}
     return {"certificate": _issue(me, public_key)}
 
@@ -130,8 +111,6 @@ def certificate(username: str):
         raise HTTPException(404, f"{username}'s certificate has expired (it is renewed when they log in)")
     return {"certificate": current["certificate"]}
 
-
-# ---------------------------------------------------------------- for the admin panel
 
 def admin(x_ca_admin: str = Header(default="")) -> None:
     if not hmac.compare_digest(x_ca_admin.encode(), store.admin_token().encode()):
