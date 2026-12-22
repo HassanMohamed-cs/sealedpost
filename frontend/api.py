@@ -102,6 +102,12 @@ class Api:
                              json={"to": to, "algorithm": algorithm, "payload": payload,
                                    "client_id": client_id})["message"]
 
+    def receive_message(self, msg_id: int) -> dict:
+        return self._request("GET", f"/message/{msg_id}")["message"]
+
+    def receive_handshake(self, hs_id: int) -> dict:
+        return self._request("GET", f"/handshakes/{hs_id}")["handshake"]
+
     def send_handshake(self, to: str, algorithm: str, data: str) -> None:
         self._request("POST", "/handshakes", json={"to": to, "algorithm": algorithm, "data": data})
 

@@ -1,9 +1,10 @@
 """Chat relay server.
 
-REST (plain HTTP) for accounts, users, history, and for sending messages and
-key-exchange handshakes (POST /messages, POST /handshakes).
-WebSocket (plain ws://) for what the server pushes to the apps: new messages
-and handshakes, typing, read receipts and presence.
+REST (plain HTTP) for accounts, users and history, and for every message and
+key-exchange handshake: sent with POST /messages and POST /handshakes, received
+with GET /message/{id} and GET /handshakes/{id}.
+WebSocket (plain ws://) only for signals to the apps: "message 12 is waiting",
+typing, read receipts and presence. No message content travels over it.
 
 Certificates are not handled here: the Certificate Authority is a separate
 program (ca/, port 8001) with its own database.
@@ -252,14 +253,23 @@ def _recipient(username: str) -> str:
 
 @app.post("/messages", status_code=201)
 async def send_message(body: MessageBody, me: str = Depends(current_user)):
-    """Store a message and push it to the recipient (now, or when they next open the chat)."""
+    """Store a message and tell the recipient's app to fetch it."""
     to = _recipient(body.to)
     if db.encryption_enabled() and body.algorithm != ENCRYPTED_SCHEME:
         raise HTTPException(status_code=400,
                             detail="Encryption is turned on: unencrypted messages are refused")
     msg = db.add_message(me, to, body.algorithm, body.payload)
-    await manager.send(to, {"type": "message", "message": msg})
-    await manager.send(me, {"type": "sent", "client_id": body.client_id, "message": msg})
+    await manager.send(to, {"type": "message", "id": msg["id"]})
+    await manager.send(me, {"type": "sent", "client_id": body.client_id, "id": msg["id"]})
+    return {"message": msg}
+
+
+@app.get("/message/{msg_id}")
+def receive_message(msg_id: int, me: str = Depends(current_user)):
+    """One message, for its recipient (or for another device of the sender)."""
+    msg = db.get_message(msg_id, me)
+    if msg is None:
+        raise HTTPException(status_code=404, detail="No such message")
     return {"message": msg}
 
 
@@ -268,9 +278,18 @@ async def send_handshake(body: HandshakeBody, me: str = Depends(current_user)):
     """Pass a key-exchange message on; it waits here if the recipient is offline."""
     to = _recipient(body.to)
     hs = db.add_handshake(me, to, body.algorithm, body.data)
-    if await manager.send(to, {"type": "handshake", "handshake": hs}):
-        db.mark_handshake_delivered(hs["id"])
+    await manager.send(to, {"type": "handshake", "id": hs["id"]})
     return {"id": hs["id"]}
+
+
+@app.get("/handshakes/{hs_id}")
+def receive_handshake(hs_id: int, me: str = Depends(current_user)):
+    """One key-exchange message. Until it is fetched, it is signalled again at every connection."""
+    hs = db.get_handshake(hs_id, me)
+    if hs is None:
+        raise HTTPException(status_code=404, detail="No such key exchange")
+    db.mark_handshake_delivered(hs_id)
+    return {"handshake": hs}
 
 
 @app.exception_handler(CAError)
@@ -423,15 +442,15 @@ async def admin_delete(username: str, me: str = Depends(current_admin)):
 # Client -> server:
 #   {"type": "typing",    "to": user}
 #   {"type": "read",      "peer": user}                 # I've read everything from `peer`
-#   (messages and handshakes are sent with POST /messages and POST /handshakes)
+#   (messages and handshakes are sent and received by HTTP, not here)
 #
 # Server -> client:
-#   {"type": "message",   "message": {...}}             # new incoming message
-#   {"type": "sent",      "client_id": str, "message": {...}}   # to all of the sender's devices
+#   {"type": "message",   "id": int}                    # waiting: GET /message/{id}
+#   {"type": "sent",      "client_id": str, "id": int}  # to all of the sender's devices
 #   {"type": "typing",    "from": user}
 #   {"type": "read",      "by": user, "ids": [...]}
 #   {"type": "presence",  "username": user, "online": bool}
-#   {"type": "handshake", "handshake": {...}}
+#   {"type": "handshake", "id": int}                    # waiting: GET /handshakes/{id}
 #   {"type": "user_deleted", "username": user}           # an admin deleted this account
 #   {"type": "certificate_revoked", "username": user}    # an admin revoked their certificate
 #   {"type": "encryption", "enabled": bool, "scheme": name}  # on connect + when the admin flips it
@@ -454,10 +473,9 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
     # Tell the app whether encryption is on (it also hears about every change).
     await ws.send_json(encryption_state())
 
-    # Deliver key-exchange messages that arrived while offline.
+    # Signal key-exchange messages that arrived while offline.
     for hs in db.pending_handshakes(me):
-        await ws.send_json({"type": "handshake", "handshake": hs})
-        db.mark_handshake_delivered(hs["id"])
+        await ws.send_json({"type": "handshake", "id": hs["id"]})
 
     try:
         while True:

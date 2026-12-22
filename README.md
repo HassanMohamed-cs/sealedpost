@@ -42,4 +42,4 @@ AES-256 encrypts messages, DH agrees the key, RSA signs the DH values (so nobody
 - `frontend/vault.py`: encrypts keys and messages saved on the device, using the log-in password
 
 ## Wireshark
-Traffic is plain `http`/`ws` on purpose. Filter `tcp.port == 8000 || tcp.port == 8001`; messages are `POST /messages` (loopback adapter if all on one PC). Toggle encryption in the admin panel to compare plaintext and ciphertext.
+Traffic is plain `http`/`ws` on purpose. Filter `tcp.port == 8000 || tcp.port == 8001`; sent messages are `POST /messages`, received ones `GET /message/<id>` (use the loopback adapter if all on one PC). Toggle encryption in the admin panel to compare plaintext and ciphertext.

@@ -120,6 +120,7 @@ class ChatWindow(QMainWindow):
         self.current: str | None = None
         self.pending: dict[str, MessageRow] = {}  # client_id -> row still waiting for the server
         self._my_posts: set[str] = set()          # client_ids sent from this window
+        self._handled_handshakes: set[int] = set()
         self._sender = ThreadPoolExecutor(max_workers=1)  # one at a time, so messages stay in order
         self._sender_http = requests.Session()
         self.rows: dict[int, MessageRow] = {}     # message id -> row (open chat only)
@@ -642,9 +643,16 @@ class ChatWindow(QMainWindow):
 
     # ================================================================ server events
     def on_event(self, ev: dict) -> None:
+        """A signal from the server. Messages and handshakes are then fetched by HTTP."""
+        try:
+            self._handle_event(ev)
+        except ApiError as e:
+            self.show_notice(f"Could not fetch new data: {_err(e)}")
+
+    def _handle_event(self, ev: dict) -> None:
         kind = ev.get("type")
         if kind == "message":
-            self._on_incoming(ev["message"])
+            self._on_incoming(self.api.receive_message(ev["id"]))
         elif kind == "sent":
             self._on_sent(ev)
         elif kind == "typing":
@@ -659,7 +667,10 @@ class ChatWindow(QMainWindow):
             self.rebuild_list()
             self.update_header()
         elif kind == "handshake":
-            hs = ev["handshake"]
+            if ev["id"] in self._handled_handshakes:
+                return  # signalled twice, for example around a reconnect
+            hs = self.api.receive_handshake(ev["id"])
+            self._handled_handshakes.add(ev["id"])
             error = self.engine.on_handshake(hs)
             if hs["sender"] == self.current:
                 if error:
@@ -719,7 +730,8 @@ class ChatWindow(QMainWindow):
         conv["last"] = m
         self._clear_typing(peer, refresh=False)
         if peer == self.current:
-            self.add_message_row(m)
+            if m["id"] not in self.rows:  # not already loaded with the history
+                self.add_message_row(m)
             self.conn.send({"type": "read", "peer": peer})
         else:
             conv["unread"] += 1
@@ -729,9 +741,9 @@ class ChatWindow(QMainWindow):
 
     def _on_sent(self, ev: dict) -> None:
         """One of my devices sent a message."""
-        m = ev["message"]
         if ev.get("client_id") in self._my_posts:
             return  # sent from this window: the POST's answer handles it
+        m = self.api.receive_message(ev["id"])
         if m["recipient"] == self.current and m["id"] not in self.rows:
             self.add_message_row(m)  # sent from another device of mine
         self.convs.setdefault(m["recipient"], {"last": None, "unread": 0})["last"] = m

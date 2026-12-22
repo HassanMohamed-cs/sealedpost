@@ -244,6 +244,13 @@ def set_encryption_enabled(enabled: bool) -> None:
     set_setting("encryption_enabled", "1" if enabled else "0")
 
 
+def get_message(msg_id: int, username: str) -> dict | None:
+    """A message, but only for its sender or recipient."""
+    rows = _query("SELECT * FROM messages WHERE id = ? AND (sender = ? OR recipient = ?)",
+                  (msg_id, username, username))
+    return dict(rows[0]) if rows else None
+
+
 # ---------------------------------------------------------------- handshakes
 # Key-exchange messages (e.g. Diffie-Hellman public values). Stored so they
 # reach the other user even if they are offline at the time.
@@ -256,6 +263,11 @@ def add_handshake(sender: str, recipient: str, algorithm: str, data: str) -> dic
     )
     return {"id": hs_id, "sender": sender, "recipient": recipient,
             "algorithm": algorithm, "data": data, "created_at": created}
+
+
+def get_handshake(hs_id: int, recipient: str) -> dict | None:
+    rows = _query("SELECT * FROM handshakes WHERE id = ? AND recipient = ?", (hs_id, recipient))
+    return dict(rows[0]) if rows else None
 
 
 def pending_handshakes(recipient: str) -> list[dict]:
